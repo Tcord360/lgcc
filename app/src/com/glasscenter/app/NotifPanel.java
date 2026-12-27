@@ -1,0 +1,458 @@
+package com.glasscenter.app;
+
+import android.app.Notification;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+import android.service.notification.StatusBarNotification;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.text.format.DateFormat;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import java.util.*;
+
+/** Clock, date and a list of glass notification cards. */
+final class NotifPanel extends Panel {
+    static final class Card { float out; int soft; boolean again, veiled; 
+        StatusBarNotification s;
+        String app, key; CharSequence title, body; Bitmap icon;
+        List<Notification.Action> actions = new ArrayList<>();
+        boolean expanded, gone, past; long when; boolean fixed;
+        final Spring act = new Spring(0, 500, 18);
+        final Spring x = new Spring(0, 380, 32), h = new Spring(0, 320, 30), y = new Spring(-9999, 320, 30);
+        StaticLayout shortL, longL;
+        final Arrival in = new Arrival();
+        /** Icon, words and buttons, drawn once. The glass under them is worked out live. */
+        final RenderNode face = new RenderNode("card"); int sig;
+        final RectF r = new RectF(); final List<RectF> buttons = new ArrayList<>();
+    }
+
+    /** How one thing comes in: where it is on its way, and its size, which settles a touch later. Same feel as the buttons. */
+    static final class Arrival {
+        final Spring go = new Spring(0, 1, 1), size = new Spring(0, 1, 1); float held;
+        void snap(float at) { go.snap(at); size.snap(at); held = at; }
+        float fade() { return clamp(go.x * 1.7f - 0.12f); }
+    }
+    private final Arrival clockIn = new Arrival(), clearIn = new Arrival();
+    private float since, ripple = 1;
+    static int drawn;
+    /** Puts everything at the same point of its arrival, without motion. */
+    void flight(float at) { for (Card c : cards) c.in.snap(at); clockIn.snap(at); clearIn.snap(at); since = at < 1 ? 0 : 1; }
+    private boolean arrive(Arrival a, float place, float dt) {
+        float d = place * ripple, o = host.open.x, late = Math.min(0.35f, 0.028f * d);
+        float to = host.closing ? o : !host.dragging ? 1 : o < 1 ? Math.max(0, (o - late) / (1 - late)) : 1 + (o - 1) * (0.6f + 0.14f * place);
+        if (since < 0.017f * d / speed) to = Math.min(to, a.held); else a.held = to;
+        if (host.closing) { a.go.tune(1100 * speed, 1); a.size.tune(1100 * speed, 1); }
+        else { a.go.tune((330 - 9 * d) * speed, 0.35f + 0.65f * bounce); a.size.tune((270 - 7 * d) * speed, 0.22f + 0.65f * bounce); }
+        a.go.target = a.size.target = to;
+        return a.go.step(dt) | a.size.step(dt);
+    }
+
+    private final List<Card> cards = new ArrayList<>();
+    private final TextPaint bodyPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF clear = new RectF(), t = new RectF();
+    private final Paint pic = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+    private final Path clip = new Path();
+    private float scroll, fling, max, listTop, downX, downY, lastX, lastY, vx, vy;
+    private long lastT;
+    static final String[] SWIPES = {"Nothing", "Clear", "Open", "Expand", "Snooze 1 h", "Mark read"};
+    private static final int[] SWIPE_ICONS = {0, R.drawable.ic_close, R.drawable.ic_open, R.drawable.ic_expand, R.drawable.ic_snooze, R.drawable.ic_done};
+    private final Clock clock = new Clock();
+    private float rad, gap, fill; private int lines, right, left;
+    private float over; // how far the finger is past the top of the list
+    private int mode; // 0 none, 1 scroll, 2 swipe card, 3 pull panel
+    private boolean longDone;
+    private Card hit;
+
+    NotifPanel(Context c) { super(c); }
+    private Card card() {
+        Card k = new Card();
+        k.x.tune(300, Math.min(0.95f, bounce + 0.15f)); k.h.tune(260, bounce); k.y.tune(260, bounce);
+        return k;
+    }
+
+    @Override float unit(int w, int h) { return w / 494f * Prefs.notifScale(getContext()); }
+    @Override boolean canPage(float x, float y) { return hit == null; }
+
+    @Override void arrange(int w, int h) {
+        Context q = getContext();
+        rad = 57 * Prefs.get(q, "nround"); gap = 30 * Prefs.get(q, "ngap"); fill = 0.4f * Prefs.get(q, "nfill"); lines = Prefs.raw(q, "nlines");
+        ripple = Prefs.get(q, "ripple") * 2;
+        right = Prefs.raw(q, "swiperight"); left = Prefs.raw(q, "swipeleft");
+        listTop = Math.max(below(), 34 * w / 494f) + clock.setup(q, w) + 26 * w / 494f;
+        if (cards.isEmpty() && !host.demo && !host.lazy) load(NotifService.list());
+        float y = 0;
+        for (Card c : cards) {
+            c.shortL = c.longL = null;
+            float ch = measure(c); c.y.snap(y); c.h.snap(ch);
+            if (!c.gone) y += ch + gap * u;
+        }
+    }
+    /** Invented messages for the preview in the app. */
+    void demo() {
+        cards.clear();
+        String[][] m = {{"Messages", "Alex", "Lunch at one? I can move it if that is too late for you, just let me know before eleven so I can call the place."}, {"Calendar", "Dentist", "Tomorrow at 10:30"}, {"Parcels", "Out for delivery", "Arrives between 14:00 and 16:00"}};
+        for (int i = 0; i < 3; i++) {
+            Card c = card(); c.app = m[i][0]; c.title = m[i][1]; c.body = m[i][2]; c.key = "demo" + i; c.fixed = true;
+            c.when = System.currentTimeMillis() - (i * 47 + 2) * 60000L; cards.add(c);
+        }
+    }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (!host.demo) NotifService.changed = () -> post(() -> { load(NotifService.list()); kick(); });
+    }
+    @Override protected void onDetachedFromWindow() {
+        if (!host.demo) NotifService.changed = null;
+        removeCallbacks(longPress);
+        for (Card k : cards) k.face.discardDisplayList();
+        super.onDetachedFromWindow();
+    }
+
+    /** Names and icons of apps, kept between openings. */
+    private static final Map<String, Object[]> APPS = new HashMap<>();
+    void load(List<StatusBarNotification> l) {
+        Map<String, Card> old = new HashMap<>();
+        for (Card c : cards) old.put(c.key, c);
+        List<Card> next = new ArrayList<>();
+        PackageManager pm = getContext().getPackageManager();
+        for (StatusBarNotification s : l) {
+            Card c = old.get(s.getKey());
+            if (c != null && c.gone) { c.again |= c.s != s; continue; }
+            if (c == null) { c = card(); c.key = s.getKey(); }
+            boolean veil = UnlockActivity.veiled(getContext(), s);
+            if (c.s != s || c.veiled != veil) {
+                c.veiled = veil;
+                Notification n = s.getNotification();
+                c.s = s; c.when = s.getPostTime(); c.fixed = !s.isClearable(); c.shortL = c.longL = null;
+                try {
+                    Object[] known = APPS.get(s.getPackageName());
+                    if (known == null) {
+                        c.app = pm.getApplicationLabel(pm.getApplicationInfo(s.getPackageName(), 0)).toString();
+                        Drawable d = pm.getApplicationIcon(s.getPackageName());
+                        Bitmap b = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888);
+                        d.setBounds(0, 0, 144, 144); d.draw(new Canvas(b)); b.setHasMipMap(true);
+                        known = new Object[]{c.app, b};
+                        APPS.put(s.getPackageName(), known);
+                    }
+                    c.app = (String) known[0]; c.icon = (Bitmap) known[1];
+                } catch (Exception e) { if (c.app == null) c.app = s.getPackageName(); }
+                c.title = str(n.extras.getCharSequence(Notification.EXTRA_TITLE));
+                CharSequence big = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+                c.body = str(big != null ? big : n.extras.getCharSequence(Notification.EXTRA_TEXT));
+                c.actions.clear();
+                if (veil) { c.title = "Content hidden"; c.body = ""; }
+                else if (n.actions != null) for (Notification.Action a : n.actions)
+                    if (a.title != null && a.actionIntent != null && c.actions.size() < 3) c.actions.add(a);
+            }
+            next.add(c);
+        }
+        // a card that just left the list still finishes its way out; one its app took back fades where it is
+        for (int i = 0; i < cards.size(); i++) {
+            Card c = cards.get(i);
+            if (next.contains(c) || c.out >= 1 || c.key.startsWith("demo")) continue;
+            if (!c.gone) { c.gone = true; c.x.target = 0; if (hit == c) { hit = null; mode = 0; } }
+            next.add(Math.min(i, next.size()), c);
+        }
+        cards.clear(); cards.addAll(next);
+    }
+    private static String str(CharSequence s) { return s == null ? "" : s.toString().trim(); }
+
+    private float width() { return Math.min(getWidth() * 0.947f, 760 * u); }
+
+    private float measure(Card c) {
+        float tw = width() - 104 * u;
+        if (c.shortL == null) {
+            bodyPaint.setTextSize(18.5f * u);
+            c.shortL = layout(c.body, tw, Math.max(1, lines)); c.longL = layout(c.body, tw, 14);
+        }
+        float h = 73 * u;
+        StaticLayout l = c.expanded ? c.longL : c.shortL;
+        if (c.body.length() > 0 && (c.expanded || lines > 0)) h += l.getHeight() + 6 * u;
+        if (c.expanded && !c.actions.isEmpty()) h += 62 * u;
+        return Math.max(h, 92 * u);
+    }
+    private StaticLayout layout(CharSequence s, float w, int lines) {
+        return StaticLayout.Builder.obtain(s, 0, s.length(), bodyPaint, Math.max(1, (int) w)).setMaxLines(lines)
+            .setEllipsize(TextUtils.TruncateAt.END).setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(2 * u, 1).setIncludePad(false).build();
+    }
+
+    @Override boolean animate(float dt) {
+        since = host.dragging || host.closing ? 9 : since > 8 ? 0 : since + dt;
+        boolean more = !host.dragging && !host.closing && since < 0.35f;
+        more |= arrive(clockIn, 0, dt);
+        int n = 0;
+        for (Card c : cards) more |= arrive(c.in, Math.min(9, 1.1f * ++n), dt); // top to bottom, one after another
+        more |= arrive(clearIn, Math.min(9, 1.1f * n + 1), dt);
+        if (mode != 1 && fling != 0) {
+            scroll += fling * dt; fling *= (float) Math.exp(-3.5f * dt);
+            if (Math.abs(fling) < 20) fling = 0;
+            more = true;
+        }
+        if (mode != 1 && scroll < 0) { if (fling < 0) host.unspread(Math.min(1400 * u, -fling * 0.5f)); scroll = 0; fling = 0; } // a flick into the top bounces
+        if (mode != 1 && scroll > max) {
+            float to = scroll < 0 ? 0 : max;
+            scroll += (to - scroll) * (1 - (float) Math.exp(-14 * dt)); fling *= 0.6f;
+            if (Math.abs(to - scroll) < 0.5f) scroll = to;
+            more = true;
+        }
+        float y = 0; int after = 0; boolean seen = false, reload = false; // cards below a leaving one close the gap one after another
+        for (Iterator<Card> i = cards.iterator(); i.hasNext(); ) {
+            Card c = i.next();
+            float h = measure(c);
+            if (c.y.x == -9999) { c.y.snap(y); c.h.snap(h); }
+            c.y.target = y; c.h.target = h;
+            if (c.gone) { c.out = Math.min(1, c.out + dt / 0.30f); more = true; }
+            else { after = seen ? after + 1 : 0; c.y.tune(Math.max(130, 260 - 16 * after) * Prefs.speed(getContext()), bounce); }
+            seen |= c.gone;
+            more |= c.y.step(dt) | c.h.step(dt) | c.act.step(dt);
+            if (hit != c || mode != 2) more |= c.x.step(dt);
+            if (c.gone && (c.out >= 1 || Math.abs(c.x.x) > getWidth() * 1.05f)) { i.remove(); if (c.again) reload = true; more = true; continue; }
+            if (!c.gone) y += h + gap * u;
+        }
+        if (reload && !host.demo) load(NotifService.list()); // it was posted anew while the old one was leaving
+        max = Math.max(0, listTop + y + 110 * u - getHeight());
+        return more;
+    }
+
+    @Override void paint(Canvas c, float a) {
+        float shift = this.shift + host.leanX(), scroll = this.scroll - host.leanY();
+        float cx = getWidth() / 2f;
+        float out = host.closing ? a : 1;
+        clock.draw(c, this, Math.max(below(), 34 * getWidth() / 494f) + (clockIn.go.x - 1) * 44 * u - scroll, shift, clockIn.fade() * out * (1 - clamp(scroll / (80 * u))));
+
+        float w = width(), kx = host.cornerRight() ? 0 : getWidth(); // the corner across from the controls
+        int i = 0;
+        for (Card k : cards) {
+            float q = k.in.go.x, away = 1 - q, h = k.h.x;
+            float mx = cx + k.x.x + shift * (1 + 0.02f * Math.min(++i, 8)), my = listTop + k.y.x - scroll + h / 2 + host.spread.x * u * (0.10f + 0.17f * Math.min(i - 1, 9));
+            float px = mx + (kx - cx) * 0.13f * away, py = my - (Math.max(0, my) * 0.07f + 34 * u) * away;
+            float z = k.in.size.x < 1 ? 0.80f + 0.20f * Math.max(0, k.in.size.x) : 1 + (k.in.size.x - 1) * 0.45f;
+            // on its way out a card shrinks, blurs and fades while it glides on
+            float gone = k.out * k.out * (3 - 2 * k.out);
+            z *= 1 - 0.16f * gone;
+            k.r.set(px - w * z / 2, py - h * z / 2, px + w * z / 2, py + h * z / 2);
+            if (k.r.bottom < 0 || k.r.top > getHeight() || k.r.right < 0 || k.r.left > getWidth()) continue;
+            // cards fade as they slide under the top edge
+            float show = k.in.fade() * out * clamp((k.r.bottom - top) / (70 * u));
+            if (show <= 0.004f) continue;
+            behind(c, k, show, cx - w / 2 + shift, w);
+            show *= Math.max(0, 1 - 0.8f * Math.abs(k.x.x) / getWidth()) * (1 - gone);
+            if (show <= 0.004f) continue;
+            glass.shape(c, k.r, rad * u * z, WHITE, fill, show);
+            record(k, w, h);
+            k.face.setTranslationX(px - w / 2); k.face.setTranslationY(py - h / 2);
+            k.face.setScaleX(z); k.face.setScaleY(z); k.face.setAlpha(show);
+            int soft = Math.round(gone * 9);
+            if (soft != k.soft) { k.soft = soft; float b = soft * 1.6f * u; k.face.setRenderEffect(soft == 0 ? null : RenderEffect.createBlurEffect(b, b, Shader.TileMode.DECAL)); }
+            c.drawRenderNode(k.face);
+        }
+        if (cards.isEmpty()) {
+            center(c, NotifService.self == null ? "Turn on notification access in Glass Center" : "No notifications",
+                cx + shift, listTop + 60 * u + (clearIn.go.x - 1) * 44 * u, 21 * u, getWidth() - 40 * u, 0xB3FFFFFF, clearIn.fade() * out, false);
+            clear.setEmpty();
+        } else {
+            float b = Math.min(getWidth() / 494f, getHeight() / 1130f), by = getHeight() - 58 * b, bx = getWidth() - 48 * b + shift;
+            float z = 25 * b * (clearIn.size.x < 1 ? 0.6f + 0.4f * Math.max(0, clearIn.size.x) : 1 + (clearIn.size.x - 1) * 0.6f), ca = clearIn.fade() * out;
+            clear.set(bx - z, by - z, bx + z, by + z);
+            glass.shape(c, clear, z, WHITE, 0.10f, ca);
+            icon(c, R.drawable.ic_close, bx, by, 1.08f * z, WHITE, ca);
+        }
+    }
+    /** Draws a card's contents again only when they changed. Positions inside are counted from the card's own corner. */
+    private void record(Card k, float w, float h) {
+        String when = ago(System.currentTimeMillis() - k.when);
+        int sig = Objects.hash(k.title, k.body, k.app, k.icon, k.expanded, k.actions.size(), Math.round(w), Math.round(h * 2), u, lines, rad, when);
+        if (sig == k.sig && k.face.hasDisplayList()) return;
+        k.sig = sig; drawn++;
+        k.face.setPosition(0, 0, (int) Math.ceil(w), (int) Math.ceil(h));
+        k.face.setPivotX(w / 2); k.face.setPivotY(h / 2);
+        local.set(0, 0, w, h);
+        contents(k.face.beginRecording(), k, local, when);
+        k.face.endRecording();
+    }
+    private final RectF local = new RectF();
+    /** Where a card's button is on screen right now. */
+    private static boolean onButton(Card k, RectF q, float x, float y) { return q.contains(x - k.r.left, y - k.r.top); }
+
+    private int action(Card k) { return k.x.x > 0 ? right : left; }
+    /** The action's icon in the space the card leaves behind; it grows once letting go would trigger it. */
+    private void behind(Canvas c, Card k, float a, float x0, float w) {
+        int act = action(k); float d = Math.abs(k.x.x);
+        if (act == 0 || d < 8 * u || k.gone) return;
+        float s = clamp(d / (70 * u)) * (0.8f + 0.35f * k.act.x), z = 27 * u * s;
+        float cx = k.x.x > 0 ? x0 + Math.min(d / 2, 48 * u) : x0 + w - Math.min(d / 2, 48 * u), cy = k.r.centerY();
+        t.set(cx - z, cy - z, cx + z, cy + z);
+        glass.shape(c, t, z, WHITE, 0.08f + 0.78f * clamp(k.act.x), a);
+        icon(c, SWIPE_ICONS[act], cx, cy, 30 * u * s, k.act.x > 0.5f ? 0xFF1C1C1E : WHITE, a);
+    }
+    private void contents(Canvas c, Card k, RectF r, String when) {
+        final float a = 1;
+        clip.rewind(); clip.addRoundRect(r, rad * u, rad * u, Path.Direction.CW);
+        c.save(); c.clipPath(clip);
+        float ix = r.left + 18 * u, iy = r.top + 20 * u, is = 52 * u;
+        if (k.icon != null) {
+            t.set(ix, iy, ix + is, iy + is);
+            pic.setAlpha((int) (255 * a)); c.drawBitmap(k.icon, null, t, pic);
+        } else {
+            bodyPaint.setColor(0xFFE6E6E8); bodyPaint.setAlpha((int) (255 * a));
+            c.drawRoundRect(ix, iy, ix + is, iy + is, 15 * u, 15 * u, bodyPaint);
+            icon(c, R.drawable.ic_notifications, ix + is / 2, iy + is / 2, 32 * u, 0xFF2B2C2F, a);
+        }
+        float tx = r.left + 84 * u, tw = r.right - tx - 20 * u;
+        text.setTypeface(Typeface.DEFAULT); text.setTextSize(16 * u);
+        float ww = text.measureText(when);
+        label(c, when, r.right - 20 * u - ww, r.top + 34 * u, 16 * u, 0, 0xA6FFFFFF, a, false);
+        label(c, k.app, tx, r.top + 34 * u, 16 * u, tw - ww - 12 * u, 0xB3FFFFFF, a, false);
+        label(c, k.title.length() > 0 ? k.title : k.app, tx, r.top + 59 * u, 20 * u, tw, WHITE, a, true);
+        StaticLayout l = k.expanded ? k.longL : k.shortL;
+        if (l != null && k.body.length() > 0 && (k.expanded || lines > 0)) {
+            bodyPaint.setColor(WHITE); bodyPaint.setAlpha((int) (225 * a));
+            c.save(); c.translate(tx, r.top + 69 * u); l.draw(c); c.restore();
+        }
+        k.buttons.clear();
+        if (k.expanded && !k.actions.isEmpty()) {
+            int n = k.actions.size(); float gap = 10 * u, full = r.width() - 36 * u, bw = (full - gap * (n - 1)) / n;
+            for (int i = 0; i < n; i++) {
+                float bx = r.left + 18 * u + i * (bw + gap), b = r.bottom - 16 * u;
+                RectF q = new RectF(bx, b - 44 * u, bx + bw, b);
+                k.buttons.add(q);
+                bodyPaint.setColor(WHITE); bodyPaint.setAlpha((int) (46 * a));
+                c.drawRoundRect(q, 22 * u, 22 * u, bodyPaint);
+                text.setTextAlign(Paint.Align.CENTER);
+                label(c, k.actions.get(i).title.toString(), q.centerX(), q.centerY() + 6 * u, 17 * u, bw - 14 * u, WHITE, a, true);
+                text.setTextAlign(Paint.Align.LEFT);
+            }
+        }
+        c.restore();
+    }
+    static String ago(long ms) {
+        long m = ms / 60000;
+        return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? m / 60 + "h" : m / 1440 + "d";
+    }
+
+    private final Runnable longPress = this::held;
+    private void held() {
+        if (hit == null || mode != 0) return;
+        longDone = true; hit.expanded = !hit.expanded; hit.x.v += 60 * u;
+        buzz(HapticFeedbackConstants.LONG_PRESS);
+        kick();
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        float x = e.getX(), y = e.getY();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = lastX = x; downY = lastY = y; vx = vy = 0; lastT = e.getEventTime();
+                mode = 0; longDone = false; fling = 0; hit = null; over = 0;
+                if (!clear.contains(x, y)) for (Card c : cards) if (!c.gone && c.r.contains(x, y)) { hit = c; break; }
+                if (hit != null) postDelayed(longPress, 480);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (longDone) return true;
+                float dx = x - lastX, dy = y - lastY, dt = Math.max(1, e.getEventTime() - lastT) / 1000f;
+                if (mode == 0 && Math.hypot(x - downX, y - downY) > slop) {
+                    removeCallbacks(longPress);
+                    boolean side = Math.abs(x - downX) > Math.abs(y - downY) * (hit != null ? 0.65f : 1);
+                    boolean up = y < downY;
+                    // pulling up from the bottom edge, or with nothing left to scroll, closes the panel
+                    if (side && hit != null) mode = 2;
+                    else if (!side && up && (downY > getHeight() * 0.88f || scroll >= max - 1)) mode = 3;
+                    else if (!side) mode = 1;
+                    else mode = 4;
+                    downY = y;
+                }
+                vx = 0.6f * vx + 0.4f * dx / dt; vy = 0.6f * vy + 0.4f * dy / dt;
+                if (mode == 1) {
+                    // at the top the cards are pulled apart instead of just moving down
+                    if (over > 0 || (scroll <= 0 && dy > 0)) {
+                        over += dy;
+                        if (over < 0) { scroll -= over; over = 0; }
+                        host.spread(over);
+                    } else { scroll -= scroll > max ? dy * 0.4f : dy; if (scroll < 0) { over = -scroll; scroll = 0; host.spread(over); } }
+                }
+                if (mode == 2) {
+                    int act = hit.x.x + dx > 0 ? right : left;
+                    hit.x.snap(hit.x.x + dx * (act == 0 ? 0.25f : 1));
+                    boolean past = act != 0 && Math.abs(hit.x.x) > getWidth() * 0.2f;
+                    if (past != hit.past) { hit.past = past; hit.act.target = past ? 1 : 0; buzz(HapticFeedbackConstants.CLOCK_TICK); }
+                }
+                if (mode == 3) host.dragTo(Math.min(1.2f, 1 + (y - downY) / (0.55f * getHeight())));
+                lastX = x; lastY = y; lastT = e.getEventTime();
+                if (mode != 0) kick();
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(longPress);
+                boolean up2 = e.getActionMasked() == MotionEvent.ACTION_UP;
+                int m = mode; mode = 0;
+                if (over > 0) { over = 0; host.unspread(0); }
+                else if (m == 1) fling = -vy;
+                else if (m == 2) {
+                    int act = action(hit), dir = hit.x.x < 0 ? -1 : 1;
+                    boolean flick = Math.abs(vx) > 420 * u && Math.abs(hit.x.x) > 24 * u && vx * dir > 0;
+                    hit.x.target = 0; hit.x.v = vx * 0.5f; hit.act.target = 0;
+                    if (up2 && act != 0 && (hit.past || flick)) swiped(hit, act, dir);
+                    hit.past = false;
+                } else if (m == 3) {
+                    if (host.open.x < 0.92f || vy < -300 * u) host.release(-1); else host.release(1);
+                } else if (m == 0 && up2 && !longDone) tapped(x, y);
+                hit = null; kick();
+                return true;
+        }
+        return true;
+    }
+    private void swiped(Card c, int act, int dir) {
+        switch (act) {
+            case 1: remove(c, dir); break;
+            case 2: openCard(c); break;
+            case 3: c.expanded = !c.expanded; break;
+            case 4: leave(c, dir); NotifService.snooze(c.key); break;
+            case 5:
+                for (Notification.Action a : c.actions) if (a.getSemanticAction() == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                    try { a.actionIntent.send(); } catch (Exception ignored) { }
+                remove(c, dir);
+        }
+    }
+    private void openCard(Card c) {
+        if (c.s == null) return;
+        Notification n = c.s.getNotification();
+        UnlockActivity.first(getContext(), () -> {
+            try { if (n.contentIntent != null) n.contentIntent.send(); } catch (Exception ignored) { }
+            if ((n.flags & Notification.FLAG_AUTO_CANCEL) != 0) NotifService.dismiss(c.key);
+        });
+        hide();
+    }
+    private void leave(Card c, int dir) {
+        c.gone = true; c.x.tune(70, 1); c.x.target = dir * getWidth() * 0.8f;
+        c.x.v = dir * Math.max(500 * u, Math.min(2600 * u, Math.abs(c.x.v)));
+    }
+    private void remove(Card c, int dir) {
+        leave(c, dir);
+        if (c.s == null) return;
+        if (c.fixed) NotifService.hide(getContext(), c.s); else NotifService.dismiss(c.key);
+    }
+    private void tapped(float x, float y) {
+        if (clear.contains(x, y)) {
+            tick();
+            // one after another, like a deck being swept off
+            int n = 0;
+            for (Card c : cards) if (!c.gone) postDelayed(() -> { remove(c, 1); kick(); }, 45L * Math.min(n++, 10));
+            return;
+        }
+        if (hit == null) { hide(); return; }
+        tick();
+        for (int i = 0; i < hit.buttons.size(); i++) if (onButton(hit, hit.buttons.get(i), x, y)) {
+            Notification.Action a = hit.actions.get(i);
+            // a reply needs a keyboard, so those open the app instead
+            boolean reply = a.getRemoteInputs() != null && a.getRemoteInputs().length > 0;
+            if (!reply && UnlockActivity.locked(getContext())) { UnlockActivity.first(getContext(), () -> { try { a.actionIntent.send(); } catch (Exception ignored) { } }); hide(); return; }
+            try { if (!reply) { a.actionIntent.send(); return; } } catch (Exception ignored) { return; }
+        }
+        openCard(hit);
+    }
+}

@@ -1,0 +1,3 @@
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android" android:description="@string/acc"
+ android:accessibilityFeedbackType="feedbackGeneric" android:canRetrieveWindowContent="true" android:canTakeScreenshot="true"
+ android:settingsActivity="com.glasscenter.app.MainActivity"/>

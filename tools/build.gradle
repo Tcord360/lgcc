@@ -1,0 +1,14 @@
+plugins{ id 'java' }
+repositories{ google(); maven{ url 'https://maven-central.storage-download.googleapis.com/maven2/' } }
+configurations{ aapt; r8; sig; fw; test{ attributes{ attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage,Usage.JAVA_RUNTIME)); attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment,'standard-jvm')) } } }
+dependencies{
+ aapt 'com.android.tools.build:aapt2:8.7.3-12006047:linux'
+ r8 'com.android.tools:r8:8.7.18'
+ sig 'com.android.tools.build:apksig:8.7.3'
+ fw 'org.robolectric:android-all:14-robolectric-10818077'
+ test 'org.robolectric:robolectric:4.14.1'
+ test 'org.robolectric:android-all-instrumented:14-robolectric-10818077-i7'
+ test 'junit:junit:4.13.2'
+}
+['aapt','r8','sig','fw','test'].each{ n-> tasks.register("get_$n",Copy){ from configurations[n]; into "lib/$n" } }
+tasks.register('all'){ dependsOn 'get_aapt','get_r8','get_sig','get_fw','get_test' }

@@ -1,0 +1,7 @@
+out/
+tools/lib/
+tools/build/
+tools/.gradle/
+/Glass-Center.apk
+/Glass-Center.apk.idsig
+*.jks

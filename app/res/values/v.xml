@@ -1,0 +1,9 @@
+<resources>
+<style name="App" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+<item name="android:windowBackground">@color/bg</item>
+<item name="android:statusBarColor">#00000000</item><item name="android:navigationBarColor">#00000000</item>
+</style>
+<color name="bg">#FF1B1B1D</color>
+<string name="helper">Part of Glass Center. It only helps picture the app behind an open panel, so the glass can follow a video. Turn it on or off with Real-time background in the app.</string>
+<string name="acc">Draws the glass control center and notification center over the screen when you swipe down from the top edge. It takes one picture of the screen at that moment to make the glass effect. For controls that only Samsung may switch, such as airplane mode, it finds and presses the button in Samsung\'s quick panel. With Live background switched on, it keeps taking pictures of the app behind the panel while the panel is open. Pictures stay in memory, the app does not read what is in your apps, and this app has no internet permission.</string>
+</resources>
