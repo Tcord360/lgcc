@@ -77,6 +77,7 @@ public class AdbActivity extends Activity {
         card("Connect your phone and run this", "Turn on USB debugging first if it is off. Open the terminal in the platform-tools folder.");
         code(command(this));
         status("Waiting for the command\u2026");
+        stops();
         button("Show all the steps", false, () -> { Prefs.of(this).edit().putBoolean("helped", false).apply(); understood = true; build(); });
         button("Not now", false, this::finish);
     }
@@ -87,9 +88,32 @@ public class AdbActivity extends Activity {
         card(null, "The helper is running. All controls now switch directly, without Samsung's panel. You can turn on Real-time background in the Glass tab.");
         card("USB debugging", "You can unplug the cable. Then try turning USB debugging off and tap a control. If this message comes back, your phone needs USB debugging to stay on for the helper.");
         card("After a restart", "Run the same command again.");
+        stops();
         card("To undo it", "Turn off Real-time background first, then run this, or uninstall the app.");
         code(undo(this));
         button("Done", true, this::finish);
+    }
+
+    /** What usually ends the helper, and the record of what happened this time. */
+    private void stops() {
+        card("If it stops by itself", "In Developer options, set Default USB configuration to \"Charging phone only\" (or \"No data transfer\"), turn on Disable adb authorization timeout, and leave USB debugging on. Turn off Auto Blocker under Security and privacy. Then run the command again.");
+        button("Open Developer options", false, () -> {
+            try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); } catch (Exception e) { Toast.makeText(this, "Open it from Settings", Toast.LENGTH_SHORT).show(); }
+        });
+        button("Copy helper report", false, () -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("helper", report()));
+            Toast.makeText(this, "Report copied. Paste it in the chat", Toast.LENGTH_SHORT).show();
+        });
+    }
+    private String report() {
+        StringBuilder b = new StringBuilder("Glass Center " + Updater.version(this) + ", " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
+            + "\nhelper answers: " + (Link.ready() ? "yes" : "no") + "\n");
+        b.append("last seen: ").append(read("helper.seen")).append('\n').append(read("helper.log"));
+        return b.toString();
+    }
+    private String read(String name) {
+        try { return new String(java.nio.file.Files.readAllBytes(new java.io.File(getExternalFilesDir(null), name).toPath()), "UTF-8").trim(); }
+        catch (Exception e) { return "nothing recorded"; }
     }
 
     private void title(String s) { TextView t = text(s, 28, ui.text, false); t.setPadding(dp(8), 0, 0, dp(18)); col.addView(t); }

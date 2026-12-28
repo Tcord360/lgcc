@@ -14,21 +14,29 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Power {
     /** Raise this whenever this class changes, so a helper left over from an older version replaces itself. */
-    static final int VERSION = 4;
+    static final int VERSION = 5;
     static final int SET = IBinder.FIRST_CALL_TRANSACTION, QUIT = SET + 1;
     static final int OK = 0, FAILED = 1, NOT_ADDED = 2;
     static final String PKG = "com.glasscenter.app", NAME = "glass_power";
     private static final String TOKEN = "com.glasscenter.app.Power";
 
     static final String KILL = "pkill -f " + NAME + " 2>/dev/null\n";
+    /** Where the loop notes what happened, in the app's own folder, so the app can show it when the helper is gone. */
+    static final String LOG = "/sdcard/Android/data/" + PKG + "/files/helper.log", SEEN = "/sdcard/Android/data/" + PKG + "/files/helper.seen";
     /**
      * Keeps the helper running: whatever ends it, short of its own clean exit, it is started again. The app's file moves
      * with every update, so it is looked up each time; after two minutes without one the app is gone and this ends.
      * The name is part of this loop's command line, so KILL takes the loop along with the helper.
+     * It notes each start and end, any change to USB or ADB, and every 15 seconds that it is still there. A record that
+     * stops without an "ended" line means the phone killed the loop and the helper together.
      */
     static String keeper() {
-        return "n=0; while :; do apk=$(pm path " + PKG + " | head -n 1 | cut -d: -f2); "
-            + "if [ -n \"$apk\" ]; then n=0; CLASSPATH=\"$apk\" KEPT=1 app_process /system/bin --nice-name=" + NAME + " " + Power.class.getName() + " && break; "
+        return "say() { echo \"$(date +%H:%M:%S) $*\" >> " + LOG + "; }; "
+            + "n=0; was=; while :; do apk=$(pm path " + PKG + " | head -n 1 | cut -d: -f2); "
+            + "if [ -n \"$apk\" ]; then n=0; KEPT=1 CLASSPATH=\"$apk\" app_process /system/bin --nice-name=" + NAME + " " + Power.class.getName() + " & p=$!; say helper started; "
+            + "(while kill -0 $p; do is=\"usb=$(getprop sys.usb.state) adb=$(settings get global adb_enabled)\"; "
+            + "if [ \"$is\" != \"$was\" ]; then say \"$is\"; was=$is; fi; date +%H:%M:%S > " + SEEN + "; sleep 15; done) & "
+            + "wait $p; code=$?; say helper ended, code $code; [ $code = 0 ] && break; "
             + "else n=$((n+1)); [ $n -gt 40 ] && break; fi; sleep 3; done";
     }
     /** Written to the app's own folder. Nothing is installed or changed on the system. */
@@ -38,6 +46,8 @@ public final class Power {
             + "if [ -z \"$(pm path " + PKG + ")\" ]; then echo \"Glass Center is not installed.\"; exit 1; fi\n"
             // step out of ADB's own group where the phone allows it, so restarting ADB doesn't take the helper along
             + "for g in /acct /dev/cg2_bpf /sys/fs/cgroup /dev/memcg/apps; do (echo $$ > $g/cgroup.procs) 2>/dev/null; done\n"
+            + "tail -n 60 " + LOG + " > " + LOG + ".old 2>/dev/null && cat " + LOG + ".old > " + LOG + "; rm -f " + LOG + ".old\n"
+            + "echo \"$(date +%H:%M:%S) command run\" >> " + LOG + "\n"
             + "setsid sh -c '" + keeper() + "' </dev/null >/dev/null 2>&1 &\n"
             + "sleep 2\n"
             + "if pidof " + NAME + " >/dev/null; then echo \"Done. Look at your phone.\"; else echo \"The helper did not start.\"; exit 1; fi\n";

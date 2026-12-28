@@ -109,8 +109,8 @@ public class MainActivity extends Activity {
             if (CoreService.self != null) CoreService.self.openEditor(); else needsSetup();
         });
         animations();
-        line("Move or remove the clock", "The clock on the notification screen: hold an empty spot there. A clock for the controls waits in Edit layout", null)
-            .setOnClickListener(v -> { if (CoreService.self != null) CoreService.self.open(false); else needsSetup(); });
+        line("Clock and notification area", "In Edit layout, tap Notifications or swipe sideways", null)
+            .setOnClickListener(v -> { if (CoreService.self != null) CoreService.self.openEditor(); else needsSetup(); });
         startGroup("Shape");
         slider("Size", "cscale", 60, 100); slider("Roundness", "round", 0, 100); slider("Icon size", "icons", 70, 130);
         startGroup("Style");

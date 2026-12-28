@@ -124,7 +124,7 @@ final class Host extends FrameLayout {
     int at() { return Math.max(0, Math.round(page.target)); }
     /** How far page k is from its place on screen. */
     float offset(int k) { return -side * (k - page.x) * getWidth() * 1.06f; }
-    private int first() { return controls.inEdit() ? 0 : -1; }
+    private int first() { return -1; }
     private int slots() { return controls.pages() + 1; }
     /** Centre of the n-th mark in the switcher; mark 0 is notifications. */
     private float slot(float n) { return pill.centerX() - side * (n - (slots() - 1) / 2f) * 22 * u; }
