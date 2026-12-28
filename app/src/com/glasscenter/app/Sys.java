@@ -201,13 +201,19 @@ final class Sys {
         boolean sent = false;
         try { if (a != null) { a.actionIntent.send(); sent = true; } } catch (Exception ignored) { }
         if (!sent && Link.ready()) { Link.set(c, RECORD, false, (r, said) -> { }); sent = true; }
+        CoreService core = CoreService.self;
+        if (!sent && core != null) { core.after(() -> core.press(Tiles.labels(c, RECORD), Tiles.name(RECORD))); return false; }
         main.postDelayed(() -> { if (isOn(RECORD)) tell("Still recording. Stop it with the red button at the top"); }, sent ? 2500 : 0);
         return true;
     }
     /** Asks the helper. Samsung's panel is never opened for this. Returns false when the glass panel has to make way. */
     private boolean direct(int id, boolean want) {
-        if (!Link.ready()) { start(new Intent(c, AdbActivity.class)); return false; }
         CoreService core = CoreService.self;
+        if (!Link.ready()) { // no helper: the accessibility service presses Samsung's own button instead
+            if (core == null) { start(new Intent(c, AdbActivity.class)); return false; }
+            core.after(() -> core.press(Tiles.labels(c, id), Tiles.name(id)));
+            return false;
+        }
         if (Power.pressed(id) && core != null) { // these bring up something of their own, so the panel goes first
             core.after(() -> Link.set(c, id, true, (r, said) -> {
                 if (r == Power.OK) return;
