@@ -275,7 +275,7 @@ public class CoreService extends AccessibilityService {
         p.setFitInsetsTypes(0);
         try { wm.addView(n, p); } catch (Exception e) { return false; }
         panel = n;
-        if (raw != null && b != null) { live = new Live(this, n, worker, raw, full.width()); live.start(60); }
+        if (raw != null && b != null) { live = new Live(this, n, worker, raw, full.width()); live.start(0); }
         raw = null;
         if (Build.VERSION.SDK_INT >= 34 && Prefs.raw(this, "island") == 1 && !locked()) { island = new Island(this, n, worker); island.start(320); }
         sweepShade();

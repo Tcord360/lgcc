@@ -116,6 +116,8 @@ final class Live {
         if (moved) seen = now;
         main.post(() -> {
             waiting--;
+            // the first picture is the one that is waited for: if it did not come, ask again at once
+            if (!stopped && !any && done == 0 && my <= 4) { used.clear(); next(80); }
             if (stopped || !any || my < done) return;
             done = my;
             if (shot != null) { last = shot; again = 2; movedAt = SystemClock.uptimeMillis(); host.feed(shot); }
