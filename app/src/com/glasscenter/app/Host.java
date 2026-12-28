@@ -50,44 +50,33 @@ final class Host extends FrameLayout {
         page.snap(startControls ? 0 : -1);
         lazy = startControls;
     }
-    void setShot(Glass.Shot b, int statusBar) { shot = first = b; controls.setShot(b, statusBar); notifs.setShot(b, statusBar); setup(); }
+    void setShot(Glass.Shot b, int statusBar) { shot = b; controls.setShot(b, statusBar); notifs.setShot(b, statusBar); setup(); }
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         startTilt();
-        // Hiding the navigation bar makes the app underneath lay itself out again, so that waits until the panel has settled.
-        if (!demo) postDelayed(hideBar, 420);
+        if (!demo) measureHandle();
         if (lazy) postDelayed(this::fillNotifs, 380);
     }
     /** Notifications are loaded after the controls have opened, or at once when they are about to be seen. */
     boolean lazy;
     void fillNotifs() { if (lazy) { lazy = false; notifs.layoutAll(); notifs.flight(1); kick(); } }
-    private final Runnable hideBar = this::hideBar;
-    /** True while the navigation bar is hidden, which makes the app underneath a little taller. */
-    private boolean barGone;
-    private long barBack;
-    private float veil;
-    private Glass.Shot first; private boolean direct;
-    /** The app underneath takes a moment to move back once the bar returns. */
-    private static final int REFLOW = 170;
-    private void showBar() {
-        removeCallbacks(hideBar);
-        if (!barGone) return;
-        barGone = false; barBack = SystemClock.uptimeMillis();
-        WindowInsetsController k = isAttachedToWindow() ? getWindowInsetsController() : null;
-        if (k != null) k.show(WindowInsets.Type.navigationBars());
-        // live pictures show the app in its taller state; go back to the first one, which matches what is about to appear
-        if (!direct && first != null && shot != first) { back(); postDelayed(this::back, 70); }
-    }
-    private void back() { if (isAttachedToWindow() || demo) { feed(first); mixFor = 70; } }
     private float cover() { return Math.min(1, open.x * 1.25f); }
-    private void hideBar() {
-        if (closing || dragging) return;
-        WindowInsetsController k = isAttachedToWindow() ? getWindowInsetsController() : null;
-        if (k != null) {
-            // With the navigation bar hidden, the first swipe up from the bottom stays ours instead of leaving the app underneath.
-            k.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            k.hide(WindowInsets.Type.navigationBars()); barGone = true;
-        }
+    // The navigation bar is left alone: hiding it makes the app underneath lay itself out again, which shows as a jump.
+    // The panel lies above the bar, so it draws the gesture handle again in the same place.
+    private final RectF handle = new RectF();
+    /** How far up from the bottom a touch belongs to the system's Home gesture. 0 without gesture navigation. */
+    private float homeZone;
+    private void measureHandle() {
+        handle.setEmpty(); homeZone = 0;
+        android.content.ContentResolver cr = getContext().getContentResolver();
+        if (android.provider.Settings.Secure.getInt(cr, "navigation_mode", 0) != 2) return;
+        WindowMetrics m = getContext().getSystemService(WindowManager.class).getMaximumWindowMetrics();
+        homeZone = m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures()).bottom;
+        // Samsung lets the handle be turned off
+        if (android.provider.Settings.Global.getInt(cr, "navigation_bar_gesture_hint", 1) == 0) return;
+        float dp = getResources().getDisplayMetrics().density, w = m.getBounds().width(), h = m.getBounds().height();
+        float half = 0.17f * w, y = h - 7.3f * dp;
+        handle.set(w / 2f - half, y - 2 * dp, w / 2f + half, y + 2 * dp);
     }
     @Override protected void onLayout(boolean ch, int l, int t, int r, int b) {
         super.onLayout(ch, l, t, r, b);
@@ -120,8 +109,7 @@ final class Host extends FrameLayout {
     }
 
     void dragTo(float p) {
-        dragging = true; closing = false; veil = 0;
-        if (p < 0.97f) showBar();
+        dragging = true; closing = false;
         spread((p - 1) * 0.55f * getHeight());
         open.snap(p <= 0 ? 0 : p > 1 ? 1 + 0.30f * (1 - 1 / (1 + (p - 1) * 1.2f)) : p);
         kick();
@@ -148,7 +136,6 @@ final class Host extends FrameLayout {
     }
     /** Real-time pictures come fast enough to be shown as they are. */
     void now(Glass.Shot s) {
-        direct = true;
         mixFor = 0;
         shot = controls.shot = notifs.shot = s;
         glass.show(s); controls.glass.show(s); notifs.glass.show(s);
@@ -178,8 +165,13 @@ final class Host extends FrameLayout {
     /** The capsule was tapped. It is about to grow, which only shows with the panel out of the way. */
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_OUTSIDE) { if (cap != null && islandPic == null && !closing) postDelayed(this::hide, 40); return false; }
-        return super.dispatchTouchEvent(e);
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) homeTouch = e.getY() > getHeight() - homeZone;
+        boolean used = super.dispatchTouchEvent(e);
+        // the system takes the touch away when it becomes a Home or app-switch swipe: the panel leaves with it
+        if (e.getActionMasked() == MotionEvent.ACTION_CANCEL && homeTouch && !demo) { homeTouch = false; hide(); }
+        return used;
     }
+    private boolean homeTouch;
     private Bitmap islandPic; private Rect islandAt;
     /** Shows another app's floating capsule on top, and leaves its spot open so touches reach the real one. */
     void island(Bitmap b, Rect at) {
@@ -210,8 +202,6 @@ final class Host extends FrameLayout {
     void hide() { settle(false); }
     private void settle(boolean go) {
         if (!go && !closing && onClosing != null) onClosing.run();
-        if (go) { veil = 0; if (!barGone && isAttachedToWindow() && !demo) { removeCallbacks(hideBar); postDelayed(hideBar, 420); } }
-        else if (!closing) { showBar(); if (SystemClock.uptimeMillis() - barBack < REFLOW) veil = cover(); }
         if (spread.x != 0) unspread(0);
         dragging = false; closing = !go; open.target = go ? 1 : 0;
         open.tune((go ? 260 : 560) * speed, 1); // the background never wobbles; each button brings its own bounce
@@ -264,11 +254,7 @@ final class Host extends FrameLayout {
     /** Advances everything by dt seconds. */
     boolean frame(float dt) {
         boolean more = !dragging && open.step(dt);
-        if (closing && veil > 0) { // the buttons are leaving already; the blur waits until the app underneath is back in place
-            if (SystemClock.uptimeMillis() - barBack >= REFLOW) veil = Math.max(0, veil - dt / 0.13f);
-            more = true;
-        }
-        if (closing && open.x <= 0.01f && veil <= 0) {
+        if (closing && open.x <= 0.01f) {
             open.snap(0); closing = false;
             if (onClosed != null) post(onClosed);
             invalidate();
@@ -287,6 +273,11 @@ final class Host extends FrameLayout {
 
     @Override protected void dispatchDraw(Canvas c) {
         content(c);
+        if (!demo && !handle.isEmpty()) {
+            flat.setShader(null); flat.setStyle(Paint.Style.FILL); flat.setColor(Panel.WHITE);
+            flat.setAlpha((int) (200 * Panel.clamp(cover())));
+            c.drawRoundRect(handle, handle.height() / 2, handle.height() / 2, flat);
+        }
         // the real capsule lies right below this window, so an opening of its exact shape puts it in front
         if (cap != null && islandPic == null) c.drawRoundRect(cap.at.left, cap.at.top, cap.at.right, cap.at.bottom, cap.radius, cap.radius, cut);
         if (islandPic == null) return;
@@ -294,7 +285,7 @@ final class Host extends FrameLayout {
         c.drawBitmap(islandPic, islandAt.left, islandAt.top, flat);
     }
     private void content(Canvas c) {
-        if (glass.ready()) glass.backdrop(c, closing ? Math.max(veil, cover()) : cover());
+        if (glass.ready()) glass.backdrop(c, cover());
         super.dispatchDraw(c);
         if (marker) { flat.setColor(0xFFFF00FF); c.drawRect(0, getHeight() - 14, 14, getHeight(), flat); }
         float a = Panel.clamp((open.x - 0.3f) / 0.6f) * (1 - controls.editing());
