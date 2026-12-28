@@ -175,6 +175,10 @@ public class MainActivity extends Activity {
 
     private void setup() {
         TextView h = text("Glass Center", 28, ui.text, false); h.setPadding(dp(8), dp(28), 0, dp(20)); col.addView(h);
+        startGroup("Updates");
+        line(Updater.found != null ? "Update to " + Updater.found.name : "Check for updates",
+            Updater.status != null ? Updater.status : "Version " + Updater.version(this) + " \u00b7 your settings and layout are kept", null)
+            .setOnClickListener(v -> Updater.update(this));
         if (crash != null) {
             startGroup(null);
             line("Glass Center crashed", "Tap to copy the report, then paste it in the chat. It stays on this phone until you do.", null).setOnClickListener(v -> {
@@ -217,10 +221,6 @@ public class MainActivity extends Activity {
         boolean adb = Helper.allowed(this) && Link.ready();
         line("ADB extras", "Hotspot, mobile data, airplane mode, power saving, screen recorder and more", adb ? "On" : Helper.allowed(this) ? "Not running" : "Needs ADB")
             .setOnClickListener(v -> startActivity(new Intent(this, AdbActivity.class)));
-        startGroup("Updates");
-        line(Updater.found != null ? "Update to " + Updater.found.name : "Check for updates",
-            Updater.status != null ? Updater.status : "Version " + Updater.version(this) + " \u00b7 your settings and layout are kept", null)
-            .setOnClickListener(v -> Updater.update(this));
     }
 
     private void look() {
