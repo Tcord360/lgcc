@@ -394,7 +394,7 @@ public class AnimActivity extends Activity {
     }
 
     /**
-     * The whole screen, shrunk: plain shapes where the controls or cards will be, the camera cutout where it
+     * The whole screen, shrunk: plain shapes where your controls or the cards will be, the camera cutout where it
      * really is, the path, and the finger drawing a new one. No glass, so it is light enough to run smoothly.
      */
     private final class Stage extends View {
@@ -403,7 +403,8 @@ public class AnimActivity extends Activity {
         private final RectF hole = new RectF();
         private final List<float[]> drawn = new ArrayList<>();
         private final float[] ref = new float[3], pose = new float[5];
-        private final Spring[] go = new Spring[20], grow = new Spring[20];
+        private final List<float[]> shapes;
+        private final Spring[] go, grow;
         private float sprungTo;
         private final int top;
         private boolean drawing;
@@ -412,6 +413,8 @@ public class AnimActivity extends Activity {
 
         Stage(Context c, WindowMetrics m) {
             super(c);
+            shapes = ControlPanel.shapes(c);
+            go = new Spring[Math.max(4, shapes.size())]; grow = new Spring[go.length];
             for (int i = 0; i < go.length; i++) { go[i] = new Spring(0, 1, 1); grow[i] = new Spring(0, 1, 1); }
             top = m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top;
             DisplayCutout d = m.getWindowInsets().getDisplayCutout();
@@ -442,14 +445,15 @@ public class AnimActivity extends Activity {
             if (!drawing) { p.setStyle(Paint.Style.FILL); p.setColor(0xFF0A84FF); c.drawCircle(ref[0] + draft.path[0] * ref[2], ref[1] + draft.path[1] * ref[2], px(8), p); }
             p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000); c.drawPath(cutout, p);
         }
-        /** Four cards or a grid of twenty controls, as they are at this moment of the animation. */
+        /** Four cards or your first page of controls, as they are at this moment of the animation. */
         private void tiles(Canvas c) {
             // in the panel's own units: where its corner is on screen, and the point things are turned and gathered about
             float k = ref[2], ox = asCards ? 0 : ref[0] - 242 * k, oy = asCards ? 0 : ref[1] - 446.8f * k;
             float midX = asCards ? 247 : 242, midY = asCards ? getHeight() / k / 2 : 446.8f;
             float speed = Prefs.speed(getContext()), bounce = Prefs.damping(getContext());
             boolean timed = draft.ease != Anim.SPRING;
-            int count = asCards ? 4 : 20;
+            int count = asCards ? 4 : shapes.size();
+            if (draft.closing && playing && time >= length()) return; // the real panel is gone by now
             if (!timed) { // springs can't be jumped to: they are run on from where they are, or again from the start
                 if (time <= 0 || time < sprungTo) { sprungTo = 0; for (int i = 0; i < count; i++) { go[i].snap(0); grow[i].snap(0); } }
                 for (; sprungTo + 1 / 120f <= time; sprungTo += 1 / 120f) for (int i = 0; i < count; i++) {
@@ -463,11 +467,13 @@ public class AnimActivity extends Activity {
             p.setStyle(Paint.Style.FILL);
             for (int i = 0; i < count; i++) {
                 float q = timed ? draft.at(time, far(i)) : go[i].x, big = timed ? q : grow[i].x;
-                float hx = asCards ? 247 : 61.5f + i % 4 * 120.4f, hy = asCards ? midY - 165 + i * 110 : 133.5f + i / 4 * 120.6f;
+                float[] s = asCards ? null : shapes.get(i);
+                float wide = asCards ? 440 : s[2], tall = asCards ? 97 : s[3];
+                float hx = asCards ? 247 : s[0] + wide / 2, hy = asCards ? midY - 165 + i * 110 : s[1] + tall / 2;
                 if (drawing) { pose[0] = pose[1] = pose[3] = 0; pose[2] = 1; pose[4] = 0.25f; }
                 else draft.pose(q, big, hx, hy, midX, midY, pose);
                 float x = ox + (hx + pose[0]) * k, y = oy + (hy + pose[1]) * k;
-                float halfW = (asCards ? 440 : 97) / 2f * pose[2] * k, halfH = 97 / 2f * pose[2] * k, corner = halfH * 0.7f;
+                float halfW = wide / 2 * pose[2] * k, halfH = tall / 2 * pose[2] * k, corner = Math.min(48.5f * pose[2] * k, Math.min(halfW, halfH));
                 c.save(); c.rotate(pose[3], x, y);
                 p.setColor(0xFF8E9399); p.setAlpha((int) (200 * Math.max(0, Math.min(1, pose[4]))));
                 c.drawRoundRect(x - halfW, y - halfH, x + halfW, y + halfH, corner, corner, p);
@@ -477,8 +483,9 @@ public class AnimActivity extends Activity {
         }
         /** How late this one starts, from where it sits. */
         private float far(int i) {
-            int row = asCards ? i : i / 4, col = asCards ? 0 : i % 4;
-            return asCards ? draft.delay(i * 1.1f + 1, i, 0, 4, 1) : draft.delay(row * 0.8f + (3 - col) * 0.9f, row, col, 1, 1);
+            if (asCards) return draft.delay(i * 1.1f + 1, i, 0, 4, 1);
+            float[] s = shapes.get(i);
+            return draft.delay(s[4], (int) s[5], (int) s[6], (int) s[7], (int) s[8]);
         }
         /** Close to the top edge or the camera means exactly there. */
         private float[] snapped(float x, float y) {
