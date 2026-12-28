@@ -214,7 +214,11 @@ final class Sys {
             case AOD: return go(Settings.ACTION_DISPLAY_SETTINGS);
             case DIM: return go(Settings.ACTION_ACCESSIBILITY_SETTINGS);
             case DOLBY: return go(Settings.ACTION_SOUND_SETTINGS);
-            case SHARE: return app("Quick Share", "com.samsung.android.app.sharelive");
+            case SHARE:
+                if (start(c.getPackageManager().getLaunchIntentForPackage("com.samsung.android.app.sharelive"))
+                    || start(new Intent(Intent.ACTION_MAIN).setPackage("com.samsung.android.app.sharelive"))) return false;
+                tell("Quick Share couldn't be opened");
+                return true;
             case MODES: return app("Modes and Routines", "com.samsung.android.app.routines");
             case RECORD: return act(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
             case RINGER: return go(Settings.ACTION_SOUND_SETTINGS);

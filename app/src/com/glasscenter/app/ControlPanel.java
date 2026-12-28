@@ -857,6 +857,12 @@ final class ControlPanel extends Panel {
         if (inEdit() || UnlockActivity.locked(getContext())) return; // the layout is not for whoever finds the phone
         Tile h = hit;
         eaten = true;
+        if (h != null && (h.id == Sys.WIFI || h.id == Sys.BT || h.id == Sys.SHARE)) { // these have a menu of their own
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            if (h.id == Sys.SHARE) sys.screen(h.id); else sys.start(PickActivity.menu(getContext(), h.id == Sys.BT));
+            hit = null; hide();
+            return;
+        }
         if (h != null) { h.press.target = 1; h.stretch.target = 0; }
         setEdit(true);
         if (h != null) grab(h, downX, downY);
