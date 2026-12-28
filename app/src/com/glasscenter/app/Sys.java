@@ -69,7 +69,7 @@ final class Sys {
                 case ROTATION: return Settings.System.getInt(r, Settings.System.ACCELEROMETER_ROTATION, 1) == 0;
                 case HOTSPOT: return (Boolean) WifiManager.class.getMethod("isWifiApEnabled").invoke(wifi());
                 case NFC: android.nfc.NfcAdapter n = android.nfc.NfcAdapter.getDefaultAdapter(c); return n != null && n.isEnabled();
-                case RECORD: return NotifService.recorder() != null;
+                case RECORD: return RecordService.on || NotifService.recorder() != null;
                 case EYE: return Settings.System.getInt(r, "blue_light_filter", 0) == 1;
                 case AOD: return Settings.System.getInt(r, "aod_mode", 0) == 1;
                 case DIM: return Settings.Secure.getInt(r, "reduce_bright_colors_activated", 0) == 1;
@@ -91,6 +91,7 @@ final class Sys {
 
     /** Returns true if the setting was switched in place, false if a screen was opened instead. */
     boolean tap(int id) {
+        if (id == RECORD && RecordService.on) { c.startService(new Intent(c, RecordService.class).setAction(RecordService.STOP)); return true; }
         if (id == RECORD && isOn(RECORD)) return stopRecording();
         if (UnlockActivity.locked(c) && UnlockActivity.asks(c, id)) { UnlockActivity.first(c, () -> tap(id)); return false; }
         boolean on = isOn(id);
@@ -220,7 +221,7 @@ final class Sys {
                 tell("Quick Share couldn't be opened");
                 return true;
             case MODES: return app("Modes and Routines", "com.samsung.android.app.routines");
-            case RECORD: return act(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
+            case RECORD: start(new Intent(c, RecordActivity.class)); return false;
             case RINGER: return go(Settings.ACTION_SOUND_SETTINGS);
             case DND: return go("android.settings.ZEN_MODE_SETTINGS", Settings.ACTION_SOUND_SETTINGS);
             case CAMERA:

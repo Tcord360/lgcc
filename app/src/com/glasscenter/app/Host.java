@@ -157,7 +157,7 @@ final class Host extends FrameLayout {
     void feed(Glass.Shot s) {
         long now = SystemClock.uptimeMillis();
         long since = now - mixAt;
-        mixFor = since < 220 ? Math.max(40, since * 1.1f) : Math.max(300, Math.min(500, since)); mixAt = now;
+        mixFor = since < 220 ? Math.max(40, since * 1.1f) : since > 1200 ? 120 : Math.max(300, Math.min(500, since)); mixAt = now; // the first one after opening comes in quickly
         shot = controls.shot = notifs.shot = s;
         glass.feed(s); controls.glass.feed(s); notifs.glass.feed(s);
         kick();

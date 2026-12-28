@@ -29,9 +29,6 @@ public class AnimActivity extends Activity {
         super.onCreate(b);
         d = getResources().getDisplayMetrics().density;
         ui = new Ui(this);
-        WindowManager.LayoutParams lp = getWindow().getAttributes(); // the editor draws around the camera too
-        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-        getWindow().setAttributes(lp);
         showList();
     }
     @Override public void onBackPressed() { if (draft != null) showList(); else super.onBackPressed(); }
@@ -49,10 +46,6 @@ public class AnimActivity extends Activity {
     private void showList() {
         draft = null; stage = null; host = null; playing = false;
         if (sys != null) { sys.release(); sys = null; }
-        Window w = getWindow();
-        w.setDecorFitsSystemWindows(true);
-        WindowInsetsController bars = w.getDecorView().getWindowInsetsController();
-        if (bars != null) bars.show(WindowInsets.Type.systemBars());
         list = Anim.all(this);
         LinearLayout r = root();
         TextView h = text("Animations", 24, ui.text); h.setPadding(dp(4), dp(20), 0, dp(16)); r.addView(h);
@@ -119,7 +112,8 @@ public class AnimActivity extends Activity {
     private Sys sys;
     private Timeline timeline;
     private Curve curve;
-    private View sheet, chip;
+    private View sheet;
+    private float scale = 1, rate = 1;
     private ScrollView options;
     private TextView keyLabel, how;
     private int scene;
@@ -127,29 +121,28 @@ public class AnimActivity extends Activity {
     private boolean playing;
     private long last, holdUntil;
 
+    /** Every frame moves on by one screen refresh at most, so a slow phone plays slower and skips nothing. */
     private final Runnable step = new Runnable() {
         @Override public void run() {
             if (!playing || stage == null) return;
             long now = SystemClock.uptimeMillis();
             if (now >= holdUntil) {
-                time += Math.min(0.05f, (now - last) / 1000f);
-                if (time >= length()) { time = length(); playing = false; stage.postDelayed(back, 450); }
+                if (time >= length()) { play(); return; } // round and round, until something is touched
+                time = Math.min(length(), time + Math.min(1 / 60f, (now - last) / 1000f) * rate);
                 show();
+                if (time >= length()) holdUntil = now + 700;
             }
             last = now;
-            if (playing) stage.postOnAnimation(this);
+            stage.postOnAnimation(this);
         }
     };
-    private final Runnable back = () -> { if (!playing) away(false); };
-    private void away(boolean gone) { if (sheet != null && sheet.getVisibility() != View.GONE) sheet.setVisibility(gone ? View.INVISIBLE : View.VISIBLE); }
     /** Seconds the whole animation takes. */
     private float length() { return draft.ease == Anim.SPRING ? 1.2f : draft.total(); }
     private void play() {
         if (stage == null) return;
         time = 0; playing = true; last = SystemClock.uptimeMillis();
-        holdUntil = last + (draft.closing ? 500 : 250); // a closing is seen at rest first
+        holdUntil = last + (draft.closing ? 500 : 300); // a closing is seen at rest first
         show();
-        stage.removeCallbacks(back); away(true);
         stage.removeCallbacks(step); stage.postOnAnimation(step);
     }
     /** Draws everything as it is at this moment. */
@@ -158,39 +151,46 @@ public class AnimActivity extends Activity {
         host.pose(!asCards, draft, time);
         stage.invalidate(); timeline.invalidate(); label();
     }
-    private void seek(float t) { playing = false; away(false); time = Math.max(0, Math.min(length(), t)); show(); }
+    private void seek(float t) { playing = false; time = Math.max(0, Math.min(length(), t)); show(); }
 
     private void showEditor(Anim from, int index) {
         draft = from; at = index; // list is read afresh after leaving, so changing this one in place is safe
-        time = 0; selected = -1; playing = false;
-        Window w = getWindow();
-        w.setDecorFitsSystemWindows(false);
-        w.getDecorView().post(() -> {
-            WindowInsetsController k = w.getInsetsController();
-            if (draft != null && k != null) { k.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); k.hide(WindowInsets.Type.systemBars()); }
-        });
+        time = 0; selected = -1; playing = false; host = null;
         WindowMetrics m = getSystemService(WindowManager.class).getMaximumWindowMetrics();
+        int w = m.getBounds().width(), h = m.getBounds().height();
         Panel.capsule.setEmpty(); Panel.camera(m.getWindowInsets());
 
-        FrameLayout r = new FrameLayout(this); r.setBackgroundColor(0xFF000000);
-        r.addView(screen(m), new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
-        r.setBackground(new BitmapDrawable(getResources(), sample)); // what is behind is there before the panel is
+        LinearLayout r = root();
+        r.setPadding(dp(8), dp(4), dp(8), dp(4));
+        FrameLayout area = new FrameLayout(this);
+        phone = new FrameLayout(this);
+        phone.addView(screen(m), new FrameLayout.LayoutParams(w, h));
+        phone.setBackground(new BitmapDrawable(getResources(), sample)); // what is behind is there before the panel is
         stage = new Stage(this, m);
-        r.addView(stage, new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
-        screenBox = r;
+        phone.addView(stage, new FrameLayout.LayoutParams(w, h));
+        phone.setPivotX(0); phone.setPivotY(0);
+        area.addView(phone, new FrameLayout.LayoutParams(w, h));
+        area.addOnLayoutChangeListener((v, a, b, c, d2, e, f, g, i) -> {
+            if (c - a == g - e && d2 - b == i - f) return;
+            scale = Math.min((c - a) / (float) w, (d2 - b) / (float) h);
+            v.post(() -> {
+                phone.setScaleX(scale); phone.setScaleY(scale);
+                phone.setTranslationX((v.getWidth() - w * scale) / 2); phone.setTranslationY((v.getHeight() - h * scale) / 2);
+                stage.invalidate();
+            });
+        });
+        r.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
 
         name = new EditText(this); name.setText(draft.name); name.setSingleLine(); name.setTextColor(ui.text); name.setTextSize(17);
         LinearLayout panel = new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(round((ui.bg & 0xFFFFFF) | 0xF2000000, 26)); panel.setPadding(dp(10), dp(10), dp(10), dp(10)); panel.setClickable(true);
         sheet = panel;
-
         TextView tweak = small("Tweak", null), times = small("Timeline", null);
-        panel.addView(row(tweak, times));
+        panel.addView(row(tweak, times), space(6));
         options = new ScrollView(this);
         options.addView(options());
-        panel.addView(options, new LinearLayout.LayoutParams(-1, (int) (m.getBounds().height() * 0.34f)));
+        panel.addView(options, new LinearLayout.LayoutParams(-1, (int) (h * 0.30f)));
         LinearLayout keysPage = new LinearLayout(this); keysPage.setOrientation(LinearLayout.VERTICAL);
-        panel.addView(keysPage);
+        panel.addView(keysPage, new LinearLayout.LayoutParams(-1, (int) (h * 0.30f)));
         java.util.function.Consumer<Boolean> tab = timed -> {
             options.setVisibility(timed ? View.GONE : View.VISIBLE); keysPage.setVisibility(timed ? View.VISIBLE : View.GONE);
             tweak.setBackground(round(timed ? ui.track : ui.strong, 14)); tweak.setTextColor(timed ? ui.text : ui.onStrong);
@@ -202,11 +202,20 @@ public class AnimActivity extends Activity {
         keyLabel = text("", 13, ui.soft); keyLabel.setGravity(Gravity.CENTER); keyLabel.setPadding(0, dp(4), 0, dp(4));
         keysPage.addView(keyLabel);
         timeline = new Timeline(this);
-        keysPage.addView(timeline, -1, dp(150));
+        keysPage.addView(timeline, new LinearLayout.LayoutParams(-1, 0, 1));
         keysPage.addView(row(small("+ Key", v -> addKey()), small("Delete", v -> deleteKey()), small("\u2039 10 ms", v -> nudge(-10, 0)), small("10 ms \u203a", v -> nudge(10, 0))), space(6));
         TextView glide = small(draft.smooth ? "Smooth" : "Sharp", null);
         glide.setOnClickListener(v -> { draft.smooth = !draft.smooth; glide.setText(draft.smooth ? "Smooth" : "Sharp"); show(); });
         keysPage.addView(row(small("\u2212 1%", v -> nudge(0, -0.01f)), small("+ 1%", v -> nudge(0, 0.01f)), glide), space(6));
+
+        TextView slow = small(speedName(), null);
+        slow.setOnClickListener(v -> { rate = rate == 1 ? 0.5f : rate == 0.5f ? 0.25f : 1; slow.setText(speedName()); play(); });
+        TextView big = small("Bigger", null);
+        big.setOnClickListener(v -> {
+            boolean hide = options.getVisibility() == View.VISIBLE || keysPage.getVisibility() == View.VISIBLE;
+            if (hide) { options.setVisibility(View.GONE); keysPage.setVisibility(View.GONE); } else tab.accept(false);
+            big.setText(hide ? "Options" : "Bigger");
+        });
         TextView save = small("Save", v -> {
             String n = name.getText().toString().trim();
             if (!n.isEmpty()) draft.name = n;
@@ -216,23 +225,16 @@ public class AnimActivity extends Activity {
             showList();
         });
         save.setTextColor(ui.onStrong); save.setBackground(round(ui.strong, 14));
-        panel.addView(row(small("Cancel", v -> showList()), small("Hide", v -> hideSheet(true)), small("Play", v -> play()), save), space(6));
-        FrameLayout.LayoutParams low = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        low.setMargins(dp(8), 0, dp(8), dp(8));
-        r.addView(panel, low);
-        TextView show = button("Show controls", true, v -> hideSheet(false));
-        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-        corner.setMargins(0, 0, dp(14), dp(14));
-        show.setVisibility(View.GONE); chip = show;
-        r.addView(show, corner);
+        panel.addView(row(small("Cancel", v -> showList()), big, slow, small("Play", v -> play()), save), space(6));
+        r.addView(panel);
         setContentView(r);
         stage.post(this::play);
-        Toast.makeText(this, draft.closing ? "Draw on the screen to where it should go" : "Draw on the screen from where it should come", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, draft.closing ? "Draw on the phone to where it should go" : "Draw on the phone from where it should come", Toast.LENGTH_LONG).show();
     }
-    private FrameLayout screenBox;
+    private String speedName() { return rate == 1 ? "1\u00d7" : rate == 0.5f ? "\u00bd\u00d7" : "\u00bc\u00d7"; }
+    private FrameLayout phone;
     private Bitmap sample;
     private EditText name;
-    private void hideSheet(boolean hide) { sheet.setVisibility(hide ? View.GONE : View.VISIBLE); chip.setVisibility(hide ? View.VISIBLE : View.GONE); }
 
     /** The real panel, at the real size, with its real glass over a sample screen. */
     private Host screen(WindowMetrics m) {
@@ -251,10 +253,10 @@ public class AnimActivity extends Activity {
     }
     private void newScreen() {
         scene = (scene + 1) % 3;
-        screenBox.removeViewAt(0);
+        phone.removeViewAt(0);
         WindowMetrics m = getSystemService(WindowManager.class).getMaximumWindowMetrics();
-        screenBox.addView(screen(m), 0, new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
-        screenBox.setBackground(new BitmapDrawable(getResources(), sample));
+        phone.addView(screen(m), 0, new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
+        phone.setBackground(new BitmapDrawable(getResources(), sample));
     }
 
     private View options() {
@@ -429,7 +431,9 @@ public class AnimActivity extends Activity {
         private final RectF hole = new RectF();
         private final List<float[]> drawn = new ArrayList<>();
         private final float[] ref = new float[3];
-        private boolean drawing, was;
+        private boolean drawing;
+        /** Sizes on screen, undone for the shrunk phone. */
+        private float px(float v) { return dp(v) / scale; }
 
         Stage(Context c, WindowMetrics m) {
             super(c);
@@ -456,36 +460,35 @@ public class AnimActivity extends Activity {
                     float x = ref[0] + draft.path[i] * ref[2], y = ref[1] + draft.path[i + 1] * ref[2];
                     if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
                 }
-                p.setStrokeWidth(dp(3)); p.setColor(0xFF0A84FF); c.drawPath(line, p);
-                p.setStrokeWidth(dp(2)); p.setColor(0xFFFFFFFF); c.drawCircle(ref[0], ref[1], dp(10), p);
-                if (!drawing) { p.setStyle(Paint.Style.FILL); p.setColor(0xFF0A84FF); c.drawCircle(ref[0] + draft.path[0] * ref[2], ref[1] + draft.path[1] * ref[2], dp(8), p); }
+                p.setStrokeWidth(px(3)); p.setColor(0xFF0A84FF); c.drawPath(line, p);
+                p.setStrokeWidth(px(2)); p.setColor(0xFFFFFFFF); c.drawCircle(ref[0], ref[1], px(10), p);
+                if (!drawing) { p.setStyle(Paint.Style.FILL); p.setColor(0xFF0A84FF); c.drawCircle(ref[0] + draft.path[0] * ref[2], ref[1] + draft.path[1] * ref[2], px(8), p); }
             }
             p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000); c.drawPath(cutout, p);
         }
         /** Close to the top edge or the camera means exactly there. */
         private float[] snapped(float x, float y) {
-            if (!hole.isEmpty() && Math.hypot(x - hole.centerX(), y - hole.centerY()) < dp(28)) return new float[]{hole.centerX(), hole.centerY()};
-            return new float[]{x, y < dp(20) ? 0 : y};
+            if (!hole.isEmpty() && Math.hypot(x - hole.centerX(), y - hole.centerY()) < px(20)) return new float[]{hole.centerX(), hole.centerY()};
+            return new float[]{x, y < px(12) ? 0 : y};
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    playing = false; removeCallbacks(back); away(false); drawing = true; drawn.clear(); drawn.add(snapped(e.getX(), e.getY()));
-                    was = sheet.getVisibility() == View.VISIBLE;
+                    getParent().requestDisallowInterceptTouchEvent(true); playing = false; drawing = true; drawn.clear(); drawn.add(snapped(e.getX(), e.getY()));
                     time = draft.closing ? 0 : length(); show(); // everything at rest while drawing
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (!drawing) return true;
                     float[] q = drawn.get(drawn.size() - 1);
-                    if (Math.hypot(e.getX() - q[0], e.getY() - q[1]) > dp(4)) { drawn.add(new float[]{e.getX(), e.getY()}); if (was) sheet.setAlpha(0); }
+                    if (Math.hypot(e.getX() - q[0], e.getY() - q[1]) > px(4)) drawn.add(new float[]{e.getX(), e.getY()});
                     break;
                 case MotionEvent.ACTION_UP:
                     if (!drawing) return true;
-                    drawing = false; sheet.setAlpha(1);
+                    drawing = false;
                     finishPath(snapped(e.getX(), e.getY()));
                     break;
                 case MotionEvent.ACTION_CANCEL:
-                    drawing = false; sheet.setAlpha(1); play();
+                    drawing = false; play();
                     break;
             }
             invalidate();
@@ -496,7 +499,7 @@ public class AnimActivity extends Activity {
             drawn.add(up);
             float length = 0;
             for (int i = 1; i < drawn.size(); i++) length += (float) Math.hypot(drawn.get(i)[0] - drawn.get(i - 1)[0], drawn.get(i)[1] - drawn.get(i - 1)[1]);
-            if (length < dp(12)) { play(); return; } // a tap keeps the path there was
+            if (length < px(12)) { play(); return; } // a tap keeps the path there was
             reference();
             // a closing is drawn outwards; turned round, it is stored like an opening
             if (draft.closing) java.util.Collections.reverse(drawn);
