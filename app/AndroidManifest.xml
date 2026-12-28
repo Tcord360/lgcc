@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.glasscenter.app"
-    android:versionCode="24" android:versionName="2.13">
+    android:versionCode="31" android:versionName="2.20">
     <!-- targetSdk 28 on purpose: newer targets are not allowed to switch Wi-Fi / Bluetooth directly. -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28"/>
     <!-- Only for updates from GitHub (Updater.java). -->
@@ -37,8 +37,6 @@
         <activity android:name=".UnlockActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <activity android:name=".AddActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:windowSoftInputMode="stateUnspecified|adjustResize"/>
         <receiver android:name=".UpdateReceiver" android:exported="false"/>
-        <!-- Only ADB's helper process gets an answer here; Link checks who is calling. -->
-        <provider android:name=".Link" android:authorities="com.glasscenter.app.power" android:exported="true"/>
         <service android:name=".Helper$A" android:exported="true" android:label="Glass Center helper 1"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

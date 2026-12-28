@@ -42,7 +42,6 @@ public class CoreService extends AccessibilityService {
         wm = getSystemService(WindowManager.class);
         sys = new Sys(this);
         sys.mendSaver();
-        worker.execute(() -> Link.prepare(this));
         try { setCacheEnabled(false); } catch (Exception ignored) { } // no events are requested, so a cache would go stale
         IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         f.addAction(Intent.ACTION_SCREEN_ON); f.addAction(Intent.ACTION_USER_PRESENT);

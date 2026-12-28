@@ -81,7 +81,7 @@ final class ControlPanel extends Panel {
     private final Paint flat = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private float ripple = 1;
     private float round, icons; private int style; private boolean status;
-    private final RectF t = new RectF(), done = new RectF(), reset = new RectF(), app = new RectF();
+    private final RectF t = new RectF(), done = new RectF(), reset = new RectF(), app = new RectF(), other = new RectF();
     private final float[] pose = new float[5];
 
     ControlPanel(Context c, Sys sys) { this(c, sys, false); }
@@ -322,6 +322,7 @@ final class ControlPanel extends Panel {
     void setEdit(boolean on) {
         if (inEdit() == on) return;
         edit.target = on ? 1 : 0; drag = null; sizing = null; trayX = 0; note = null;
+        if (host != null) host.notifs.edit(on); // the notification page is edited along with the controls
         if (!on) { dropEmptyPages(); save(); tidy(); if (host != null && host.at() >= pages()) host.goPage(pages() - 1); }
         buzz(on ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.VIRTUAL_KEY);
         kick();
@@ -485,6 +486,8 @@ final class ControlPanel extends Panel {
             // under the finger every button follows it, the far ones a little behind; pulled too far, the rows spread
             float to = host.closing ? o : !host.dragging ? 1 : o < 1 ? Math.max(0, (o - late) / (1 - late)) : 1 + (o - 1) * (0.6f + 0.12f * t.row);
             if (since < 0.015f * d / speed) to = Math.min(to, t.held); else t.held = to;
+            float hand = handTarget(d);
+            if (!Float.isNaN(hand)) to = t.held = hand;
             if (host.closing) { t.go.tune(1100 * speed, 1); t.size.tune(1100 * speed, 1); }
             else { t.go.tune((330 - 9 * d) * speed, 0.35f + 0.65f * bounce); t.size.tune((270 - 7 * d) * speed, 0.22f + 0.65f * bounce); }
             t.go.target = t.size.target = to;
@@ -644,7 +647,9 @@ final class ControlPanel extends Panel {
         glass.shape(c, done, 21 * k, WHITE, 0.88f, a); glass.shape(c, reset, 21 * k, WHITE, 0.08f, a);
         center(c, "Done", done.centerX(), y + 6.5f * k, 18 * k, 0, 0xFF1C1C1E, a, true);
         center(c, "Reset", reset.centerX(), y + 6.5f * k, 18 * k, 0, WHITE, a, true);
-        center(c, "Page " + (host.at() + 1) + " of " + pages(), w / 2, y + 6 * k, 17 * k, 0, 0xCCFFFFFF, a, false);
+        other.set(w / 2 - 100 * k, y - 21 * k, w / 2 + 100 * k, y + 21 * k); // to the notification page
+        glass.shape(c, other, 21 * k, WHITE, 0.14f, a);
+        center(c, "Notifications", w / 2, y + 6 * k, 17 * k, 0, WHITE, a, true);
         boolean msg = note != null && SystemClock.uptimeMillis() < noteUntil;
         float ty = trayTop(k);
         center(c, msg ? note : "Drag to move, pull the corner to resize", w / 2, ty - 16 * k, 17 * k, w - 40 * k, 0xCCFFFFFF, a, false);
@@ -967,7 +972,7 @@ final class ControlPanel extends Panel {
                 if (search.contains(x, y)) { onSearch = true; return true; }
                 onSearch = false; trayDrag = y > trayTop(k) && y < search.top; trayT = e.getEventTime();
                 if (trayDrag) { eaten = Math.abs(trayV) > 60 * k; trayV = 0; } // a touch stops the glide without adding anything
-                if (trayDrag || done.contains(x, y) || reset.contains(x, y)) return true;
+                if (trayDrag || done.contains(x, y) || reset.contains(x, y) || other.contains(x, y)) return true;
                 Tile g = at(grid, x, y);
                 if (g != null) {
                     float b = 40 * k * gridScale();
@@ -1003,6 +1008,7 @@ final class ControlPanel extends Panel {
                 if (sizing != null) { sizing.pop.v += 4; sizing = null; tick(); save(); }
                 if (d != null) { d.press.target = 1; if (tap) resize(d); }
                 else if (tap && trayDrag) { Tile q = at(tray, x, y); if (q != null) insert(q); }
+                else if (tap && other.contains(x, y)) { tick(); host.goPage(-1); }
                 else if (tap && reset.contains(x, y)) { load(DEFAULT); pack(false); tick(); save(); host.goPage(0); }
                 else if (tap) setEdit(false);
                 if (trayDrag && (!moved || e.getEventTime() - trayT > 90)) trayV = 0; // held still before letting go
@@ -1097,7 +1103,7 @@ final class ControlPanel extends Panel {
         boolean want = !t.on;
         t.pop.v += 9; push(t);
         if (sys.tap(t.id)) {
-            t.on = want; t.hold = SystemClock.uptimeMillis() + (t.id == Sys.RINGER || t.id == Sys.TIMEOUT ? 0 : Link.needs(t.id) ? 4500 : 2500);
+            t.on = want; t.hold = SystemClock.uptimeMillis() + (t.id == Sys.RINGER || t.id == Sys.TIMEOUT ? 0 : 2500);
             refresh();
         } else hide();
     }

@@ -28,7 +28,7 @@ final class Prefs {
     static {
         Object[] m = {"bounce", 60, "speed", 50, "ripple", 50, "cscale", 100, "round", 100, "icons", 100, "iconstyle", 0, "status", 1, "haptic", 1,
             "nscale", 100, "nround", 60, "ngap", 40, "nlines", 2, "nfill", 25, "swiperight", 1, "swipeleft", 1,
-            "clockstyle", 1, "clockfill", 0, "clocksize", 100, "clockalign", 1, "clockstack", 0, "clockhours", 0, "clockdate", 1, "clockalpha", 100, "clockshow", 1, "clockx", 0, "clocky", 0,
+            "clockstyle", 1, "clockfill", 0, "clocksize", 100, "clockalign", 1, "clockstack", 0, "clockhours", 0, "clockdate", 1, "clockalpha", 100, "clockshow", 1, "clockx", 0, "clocky", 0, "listtop", 0, "listbottom", 1000,
             "enabled", 1, "pill", 1, "fast", 0, "live", 0, "parallax", 0, "parallaxamt", 60, "island", 1, "split", 50, "pull", 50, "stretch", 50, "lock", 0, "lockask", 1};
         for (int i = 0; i < m.length; i += 2) MORE.put((String) m[i], (Integer) m[i + 1]);
     }

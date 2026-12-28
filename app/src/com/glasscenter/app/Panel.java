@@ -47,7 +47,10 @@ abstract class Panel extends View {
 
     /** Hand-made animations for this page, null for the built-in ones. */
     Anim openAnim, closeAnim;
-    /** How far along the opening is, in seconds, for timed easing. */
+    /**
+     * Seconds a hand-made opening has been playing. It runs on its own clock, the way the editor shows it: tied to the
+     * finger, a quick pull would be most of the way along the path before anything could be seen.
+     */
     private float run;
     void loadAnims(int slot) { openAnim = Anim.current(getContext(), slot); closeAnim = Anim.current(getContext(), slot + 1); }
     /** The hand-made animation that is moving things right now, or null. */
@@ -55,20 +58,25 @@ abstract class Panel extends View {
     /** Seconds the hand-made closing takes, 0 for the built-in one. */
     float closeSeconds() { return closeAnim == null ? 0 : closeAnim.total(); }
     void ran(float at) { run = at < 1 ? 0 : 99; }
-    /** Moves the opening on; returns true while a timed one is still going. */
+    /** Moves a hand-made opening on; returns true while it is still going. */
     boolean runClock(float dt) {
-        if (openAnim == null || openAnim.ease == Anim.SPRING) return false;
-        if (host.leaving()) return false; // the closing has its own progress
-        float total = openAnim.total();
-        if (host.dragging || host.closing) { run = clamp(host.open.x) * total; return false; }
-        if (run >= total) return false;
+        if (openAnim == null || host.leaving()) return false; // a closing has its own progress
+        boolean springs = openAnim.ease == Anim.SPRING;
+        float total = springs ? 1.5f : openAnim.total();
+        if (host.closing) { if (!springs) run = clamp(host.open.x) * total; return false; } // taken back before it was open
+        if (run >= total || run == 0 && host.dragging && host.open.x < 0.12f) return false; // a touch on the status bar isn't a pull yet
         run += Math.min(dt, 0.05f);
         return true;
+    }
+    /** For a hand-made opening on springs: where the spring of something that starts d late should head. Otherwise NaN. */
+    float handTarget(float d) {
+        if (openAnim == null || openAnim.ease != Anim.SPRING || host.closing || host.leaving()) return Float.NaN;
+        return run > 0 && run >= 0.015f * d / speed ? 1 : 0;
     }
     /** Where something that starts d late is on a timed animation, or NaN when the springs are in charge. */
     float timed(float d) {
         Anim a = moving();
-        if (a == null || a.ease == Anim.SPRING || host.dragging && host.open.x > 1) return Float.NaN;
+        if (a == null || a.ease == Anim.SPRING) return Float.NaN;
         return a.at(host.leaving() ? clamp(1 - host.open.x) * a.total() : run, d);
     }
     /** The extra fade on the way out. A hand-made closing does its own. */

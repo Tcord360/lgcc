@@ -29,7 +29,16 @@ final class NotifPanel extends Panel {
         /** Icon, words and buttons, drawn once. The glass under them is worked out live. */
         final RenderNode face = new RenderNode("card"); int sig;
         final RectF r = new RectF(); final List<RectF> buttons = new ArrayList<>();
+        /** Set on the card that stands for a run of notifications from one app. */
+        List<StatusBarNotification> group; boolean open;
     }
+    /** A run longer than this from one app is put together. */
+    static final int RUN = 3;
+    /** The notifications of the groups that were tapped open. */
+    private final Set<String> opened = new HashSet<>();
+    /** Cleared or snoozed with their group. The system takes them one at a time, so they are kept from showing again meanwhile. */
+    private final Set<String> cleared = new HashSet<>();
+    private static String mark(StatusBarNotification s) { return s.getKey() + "@" + s.getPostTime(); }
 
     /** How one thing comes in: where it is on its way, and its size, which settles a touch later. Same feel as the buttons. */
     static final class Arrival {
@@ -49,6 +58,8 @@ final class NotifPanel extends Panel {
         float late = Math.min(0.35f, 0.028f * d);
         float to = host.closing ? o : !host.dragging ? 1 : o < 1 ? Math.max(0, (o - late) / (1 - late)) : 1 + (o - 1) * (0.6f + 0.14f * place);
         if (since < 0.017f * d / speed) to = Math.min(to, a.held); else a.held = to;
+        float hand = handTarget(d);
+        if (!Float.isNaN(hand)) to = a.held = hand;
         if (host.closing) { a.go.tune(1100 * speed, 1); a.size.tune(1100 * speed, 1); }
         else { a.go.tune((330 - 9 * d) * speed, 0.35f + 0.65f * bounce); a.size.tune((270 - 7 * d) * speed, 0.22f + 0.65f * bounce); }
         a.go.target = a.size.target = to;
@@ -73,73 +84,111 @@ final class NotifPanel extends Panel {
 
     NotifPanel(Context c) { super(c); }
 
-    // ---- the clock's own editor: hold an empty spot, then drag the clock or take it away ----
-    private boolean editing, onClock;
-    private float clockX, clockY, clockH, startX, startY;
-    private boolean shown;
-    private final RectF bHide = new RectF(), bDone = new RectF(), bApp = new RectF();
+    // ---- the notification page in edit mode: place or remove the clock, and set where notifications appear ----
+    private boolean editing, shown;
+    private float clockX, clockY, clockH, startX, startY, startTop, startBottom;
+    /** Where notifications may appear, in thousandths of the height. top 0 means: right below the clock. */
+    private int areaTop, areaBottom = 1000;
+    private static final int NONE = 0, CLOCK_DRAG = 1, TOP_DRAG = 2, BOTTOM_DRAG = 3, AREA_DRAG = 4, BUTTON = 5;
+    private int grabbed;
+    private final RectF bHide = new RectF(), bDone = new RectF(), bReset = new RectF(), bOther = new RectF(), area = new RectF();
     private float clockUnit() { return getWidth() / 494f; }
     private float clockBase() { return Math.max(below(), 34 * clockUnit()); }
     private void placeList() {
         float k = clockUnit();
-        listTop = shown ? clockBase() + clockY * k + clockH + 26 * k : clockBase() + 8 * k;
+        listTop = areaTop > 0 ? areaTop * getHeight() / 1000f : shown ? clockBase() + clockY * k + clockH + 26 * k : clockBase() + 8 * k;
     }
+    private float listBottom() { return areaBottom * getHeight() / 1000f; }
     private void readClock() {
         Context q = getContext();
         shown = Prefs.raw(q, "clockshow") == 1; clockX = Prefs.raw(q, "clockx"); clockY = Prefs.raw(q, "clocky");
+        areaTop = Prefs.raw(q, "listtop"); areaBottom = Prefs.raw(q, "listbottom");
         clockH = clock.setup(q, getWidth());
         placeList();
     }
     private void saveClock() {
-        Prefs.of(getContext()).edit().putInt("clockshow", shown ? 1 : 0).putInt("clockx", Math.round(clockX)).putInt("clocky", Math.round(clockY)).apply();
+        Prefs.of(getContext()).edit().putInt("clockshow", shown ? 1 : 0).putInt("clockx", Math.round(clockX)).putInt("clocky", Math.round(clockY))
+            .putInt("listtop", areaTop).putInt("listbottom", areaBottom).apply();
     }
-    private void edit(boolean on) {
-        editing = on;
+    void edit(boolean on) {
+        if (editing == on) return;
+        editing = on; grabbed = NONE; removeCallbacks(longPress); hit = null; mode = 0;
         if (on) { scroll = 0; fling = 0; } else { saveClock(); placeList(); }
         kick();
     }
-    private void moveClock(float dx, float dy) {
-        float k = clockUnit(), half = clock.width(true) / k / 2;
-        int align = Prefs.raw(getContext(), "clockalign");
-        float mid = align == 0 ? 26 + half : align == 1 ? 247 : 468 - half;
-        clockX = Math.max(half + 8 - mid, Math.min(486 - half - mid, startX + dx / k));
-        clockY = Math.max(0, Math.min(Math.max(0, getHeight() * 0.45f / k), startY + dy / k));
+    /** The area gets its own place the first time anything is moved, so the clock and the list no longer drag each other. */
+    private void fixArea() { if (areaTop == 0) areaTop = Math.max(1, Math.round(listTop * 1000 / getHeight())); }
+    private void drag(float dx, float dy) {
+        float k = clockUnit(), h = getHeight();
+        int by = Math.round(dy * 1000 / h), least = 150, highest = Math.round(clockBase() * 1000 / h);
+        if (grabbed == CLOCK_DRAG) {
+            float half = clock.width(true) / k / 2;
+            int align = Prefs.raw(getContext(), "clockalign");
+            float mid = align == 0 ? 26 + half : align == 1 ? 247 : 468 - half;
+            clockX = Math.max(half + 8 - mid, Math.min(486 - half - mid, startX + dx / k));
+            clockY = Math.max(0, Math.min((h - clockBase() - clockH - 20 * k) / k, startY + dy / k));
+        } else if (grabbed == TOP_DRAG) areaTop = Math.max(highest, Math.min(areaBottom - least, (int) startTop + by));
+        else if (grabbed == BOTTOM_DRAG) areaBottom = Math.max(areaTop + least, Math.min(1000, (int) startBottom + by));
+        else if (grabbed == AREA_DRAG) {
+            int move = Math.max(highest - (int) startTop, Math.min(1000 - (int) startBottom, by));
+            areaTop = (int) startTop + move; areaBottom = (int) startBottom + move;
+        }
         placeList();
         kick();
     }
+    /** The area's handles as shown: clear of the screen edge, where a swipe belongs to the phone. */
+    private float shownBottom() { return Math.min(listBottom(), getHeight() - 70 * clockUnit()); }
     private void paintEditor(Canvas c, float a) {
-        float k = clockUnit(), y = getHeight() - 190 * k;
-        center(c, shown ? "Drag the clock where you want it" : "The clock is hidden", getWidth() / 2f, y - 22 * k, 17 * k, getWidth() - 40 * k, 0xE6FFFFFF, a, false);
-        bHide.set(24 * k, y, 204 * k, y + 52 * k); bApp.set(214 * k, y, 324 * k, y + 52 * k); bDone.set(334 * k, y, 470 * k, y + 52 * k);
-        glass.shape(c, bHide, 26 * k, WHITE, 0.14f, a); glass.shape(c, bApp, 26 * k, WHITE, 0.14f, a); glass.shape(c, bDone, 26 * k, WHITE, 0.88f, a);
-        center(c, shown ? "Remove clock" : "Show clock", bHide.centerX(), y + 32 * k, 18 * k, 0, WHITE, a, true);
-        center(c, "App", bApp.centerX(), y + 32 * k, 18 * k, 0, WHITE, a, true);
-        center(c, "Done", bDone.centerX(), y + 32 * k, 18 * k, 0, 0xFF1C1C1E, a, true);
+        float k = clockUnit(), w = getWidth(), y = Math.max(top, 30 * k) + 22 * k, x = shift;
+        area.set(12 * k + x, listTop, w - 12 * k + x, shownBottom());
+        glass.shape(c, area, 30 * k, WHITE, 0.08f, a);
+        center(c, "Notifications appear here", w / 2 + x, area.centerY(), 19 * k, w - 60 * k, 0xE6FFFFFF, a, true);
+        center(c, "Drag the edges to size it", w / 2 + x, area.centerY() + 28 * k, 16 * k, w - 60 * k, 0xB3FFFFFF, a, false);
+        t.set(w / 2 - 40 * k + x, area.top - 5 * k, w / 2 + 40 * k + x, area.top + 5 * k);
+        glass.shape(c, t, 5 * k, WHITE, 0.95f, a);
+        t.offset(0, area.bottom - area.top);
+        glass.shape(c, t, 5 * k, WHITE, 0.95f, a);
+        bReset.set(20 * k + x, y - 21 * k, 112 * k + x, y + 21 * k); bDone.set(w - 112 * k + x, y - 21 * k, w - 20 * k + x, y + 21 * k);
+        bHide.set(w / 2 - 100 * k + x, y - 21 * k, w / 2 + 100 * k + x, y + 21 * k);
+        bOther.set(w / 2 - 80 * k + x, getHeight() - 60 * k, w / 2 + 80 * k + x, getHeight() - 20 * k);
+        glass.shape(c, bReset, 21 * k, WHITE, 0.10f, a); glass.shape(c, bHide, 21 * k, WHITE, 0.14f, a);
+        glass.shape(c, bDone, 21 * k, WHITE, 0.88f, a); glass.shape(c, bOther, 20 * k, WHITE, 0.14f, a);
+        center(c, "Reset", bReset.centerX(), y + 6.5f * k, 18 * k, 0, WHITE, a, true);
+        center(c, shown ? "Remove clock" : "Add clock", bHide.centerX(), y + 6.5f * k, 18 * k, 0, WHITE, a, true);
+        center(c, "Done", bDone.centerX(), y + 6.5f * k, 18 * k, 0, 0xFF1C1C1E, a, true);
+        center(c, "Controls", bOther.centerX(), bOther.centerY() + 6 * k, 17 * k, 0, WHITE, a, true);
     }
     private boolean editTouch(MotionEvent e) {
         float x = e.getX(), y = e.getY(), k = clockUnit();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                downX = x; downY = y; startX = clockX; startY = clockY; longDone = false;
-                float top = clockBase() + clockY * k;
-                onClock = shown && y > top - 20 * k && y < top + clockH + 20 * k;
+                downX = x; downY = y; startX = clockX; startY = clockY;
+                startTop = areaTop > 0 ? areaTop : listTop * 1000 / getHeight(); startBottom = areaBottom;
+                float ct = clockBase() + clockY * k;
+                grabbed = bReset.contains(x, y) || bHide.contains(x, y) || bDone.contains(x, y) || bOther.contains(x, y) ? BUTTON
+                    : Math.abs(y - listTop) < 34 * k ? TOP_DRAG : Math.abs(y - shownBottom()) < 34 * k ? BOTTOM_DRAG
+                    : shown && y > ct - 12 * k && y < ct + clockH + 12 * k ? CLOCK_DRAG : y > listTop && y < shownBottom() ? AREA_DRAG : NONE;
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (onClock) moveClock(x - downX, y - downY);
+                if (grabbed != NONE && grabbed != BUTTON && Math.hypot(x - downX, y - downY) > slop) { fixArea(); drag(x - downX, y - downY); }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (Math.hypot(x - downX, y - downY) > slop) { saveClock(); return true; }
-                if (bHide.contains(x, y)) { tick(); shown = !shown; placeList(); saveClock(); kick(); }
-                else if (bApp.contains(x, y)) {
-                    tick(); edit(false);
-                    getContext().startActivity(new android.content.Intent(getContext(), MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-                    hide();
-                } else if (bDone.contains(x, y) || !onClock) { tick(); edit(false); }
+                if (grabbed == BUTTON) {
+                    if (bHide.contains(x, y)) { tick(); fixArea(); shown = !shown; placeList(); saveClock(); }
+                    else if (bReset.contains(x, y)) { tick(); shown = true; clockX = clockY = 0; areaTop = 0; areaBottom = 1000; placeList(); saveClock(); }
+                    else if (bDone.contains(x, y)) { tick(); host.controls.setEdit(false); }
+                    else if (bOther.contains(x, y)) { tick(); host.goPage(0); }
+                } else if (grabbed != NONE) saveClock();
+                grabbed = NONE; kick();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                grabbed = NONE; saveClock();
                 return true;
         }
         return true;
     }
-    @Override boolean back() { if (editing) { edit(false); return true; } return false; }
+    @Override boolean back() { if (editing) { host.controls.setEdit(false); return true; } return false; }
+
     private Card card() {
         Card k = new Card();
         k.x.tune(300, Math.min(0.95f, bounce + 0.15f)); k.h.tune(260, bounce); k.y.tune(260, bounce);
@@ -147,7 +196,7 @@ final class NotifPanel extends Panel {
     }
 
     @Override float unit(int w, int h) { return w / 494f * Prefs.notifScale(getContext()); }
-    @Override boolean canPage(float x, float y) { return hit == null && !editing; }
+    @Override boolean canPage(float x, float y) { return editing ? grabbed == NONE || grabbed == AREA_DRAG : hit == null; }
 
     @Override void arrange(int w, int h) {
         Context q = getContext();
@@ -186,41 +235,70 @@ final class NotifPanel extends Panel {
 
     /** Names and icons of apps, kept between openings. */
     private static final Map<String, Object[]> APPS = new HashMap<>();
-    void load(List<StatusBarNotification> l) {
+    /** The app's name and icon, or nulls if the phone won't say. */
+    private Object[] app(String pkg) {
+        Object[] known = APPS.get(pkg);
+        if (known != null) return known;
+        try {
+            PackageManager pm = getContext().getPackageManager();
+            String name = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            Drawable d = pm.getApplicationIcon(pkg);
+            Bitmap b = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, 144, 144); d.draw(new Canvas(b)); b.setHasMipMap(true);
+            known = new Object[]{name, b};
+            APPS.put(pkg, known);
+            return known;
+        } catch (Exception e) { return new Object[]{pkg, null}; }
+    }
+
+    void load(List<StatusBarNotification> all) {
         Map<String, Card> old = new HashMap<>();
         for (Card c : cards) old.put(c.key, c);
         List<Card> next = new ArrayList<>();
-        PackageManager pm = getContext().getPackageManager();
-        for (StatusBarNotification s : l) {
-            Card c = old.get(s.getKey());
-            if (c != null && c.gone) { c.again |= c.s != s; continue; }
-            if (c == null) { c = card(); c.key = s.getKey(); }
-            boolean veil = UnlockActivity.veiled(getContext(), s);
-            if (c.s != s || c.veiled != veil) {
-                c.veiled = veil;
-                Notification n = s.getNotification();
-                c.s = s; c.when = s.getPostTime(); c.fixed = !s.isClearable(); c.shortL = c.longL = null;
-                try {
-                    Object[] known = APPS.get(s.getPackageName());
-                    if (known == null) {
-                        c.app = pm.getApplicationLabel(pm.getApplicationInfo(s.getPackageName(), 0)).toString();
-                        Drawable d = pm.getApplicationIcon(s.getPackageName());
-                        Bitmap b = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888);
-                        d.setBounds(0, 0, 144, 144); d.draw(new Canvas(b)); b.setHasMipMap(true);
-                        known = new Object[]{c.app, b};
-                        APPS.put(s.getPackageName(), known);
-                    }
-                    c.app = (String) known[0]; c.icon = (Bitmap) known[1];
-                } catch (Exception e) { if (c.app == null) c.app = s.getPackageName(); }
-                c.title = str(n.extras.getCharSequence(Notification.EXTRA_TITLE));
-                CharSequence big = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
-                c.body = str(big != null ? big : n.extras.getCharSequence(Notification.EXTRA_TEXT));
-                c.actions.clear();
-                if (veil) { c.title = "Content hidden"; c.body = ""; }
-                else if (n.actions != null) for (Notification.Action a : n.actions)
-                    if (a.title != null && a.actionIntent != null && c.actions.size() < 3) c.actions.add(a);
+        List<StatusBarNotification> l = new ArrayList<>();
+        for (StatusBarNotification s : all) if (!cleared.contains(mark(s))) l.add(s);
+        Map<String, Integer> groups = new HashMap<>();
+        for (int from = 0, to; from < l.size(); from = to) {
+            String pkg = l.get(from).getPackageName();
+            for (to = from + 1; to < l.size() && l.get(to).getPackageName().equals(pkg); ) to++;
+            List<StatusBarNotification> run = l.subList(from, to);
+            if (run.size() > RUN) {
+                String key = "group:" + pkg + ":" + groups.merge(pkg, 1, Integer::sum);
+                boolean open = false;
+                for (StatusBarNotification s : run) open |= opened.contains(s.getKey());
+                if (open) for (StatusBarNotification s : run) opened.add(s.getKey()); // new ones join an open group
+                Card g = old.get(key);
+                if (g == null) { g = card(); g.key = key; }
+                if (!g.gone) {
+                    Object[] known = app(pkg);
+                    g.group = new ArrayList<>(run); g.open = open; g.when = run.get(0).getPostTime();
+                    g.app = known[0] + (open ? " \u00b7 tap to close" : ""); g.icon = (Bitmap) known[1];
+                    g.title = run.size() + " notifications"; g.body = ""; g.shortL = g.longL = null;
+                    next.add(g);
+                } else g.again = true; // still on its way out: made again once it has gone
+                if (!open) continue;
             }
-            next.add(c);
+            for (StatusBarNotification s : run) {
+                Card c = old.get(s.getKey());
+                if (c != null && c.gone) { c.again |= c.s != s; continue; }
+                if (c == null) { c = card(); c.key = s.getKey(); }
+                boolean veil = UnlockActivity.veiled(getContext(), s);
+                if (c.s != s || c.veiled != veil) {
+                    c.veiled = veil;
+                    Notification n = s.getNotification();
+                    c.s = s; c.when = s.getPostTime(); c.fixed = !s.isClearable(); c.shortL = c.longL = null;
+                    Object[] known = app(s.getPackageName());
+                    c.app = (String) known[0]; c.icon = (Bitmap) known[1];
+                    c.title = str(n.extras.getCharSequence(Notification.EXTRA_TITLE));
+                    CharSequence big = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+                    c.body = str(big != null ? big : n.extras.getCharSequence(Notification.EXTRA_TEXT));
+                    c.actions.clear();
+                    if (veil) { c.title = "Content hidden"; c.body = ""; }
+                    else if (n.actions != null) for (Notification.Action a : n.actions)
+                        if (a.title != null && a.actionIntent != null && c.actions.size() < 3) c.actions.add(a);
+                }
+                next.add(c);
+            }
         }
         // a card that just left the list still finishes its way out; one its app took back fades where it is
         for (int i = 0; i < cards.size(); i++) {
@@ -288,7 +366,7 @@ final class NotifPanel extends Panel {
             if (!c.gone) y += h + gap * u;
         }
         if (reload && !host.demo) load(NotifService.list()); // it was posted anew while the old one was leaving
-        max = Math.max(0, listTop + y + 110 * u - getHeight());
+        max = Math.max(0, listTop + y + (areaBottom < 1000 ? 0 : 110 * u) - listBottom());
         return more;
     }
 
@@ -297,8 +375,10 @@ final class NotifPanel extends Panel {
         float cx = getWidth() / 2f;
         float out = leaveFade(a);
         Anim anim = moving();
+        // with an area of its own the clock stays put, and cards are only seen inside the area
+        float still = areaTop > 0 || editing ? 0 : scroll, from = areaTop > 0 ? listTop : 0, to = listBottom();
         if (shown) {
-            float y = clockBase() + clockY * clockUnit() - scroll, x = shift + clockX * clockUnit(), seen = out * (1 - clamp(scroll / (80 * u)));
+            float y = clockBase() + clockY * clockUnit() - still, x = shift + clockX * clockUnit(), seen = out * (1 - clamp(still / (80 * u)));
             if (anim == null) clock.draw(c, this, y + (clockIn.go.x - 1) * 44 * u, x, clockIn.fade() * seen);
             else {
                 c.save();
@@ -308,6 +388,8 @@ final class NotifPanel extends Panel {
             }
         }
         if (editing) { paintEditor(c, a); return; }
+        boolean boxed = areaTop > 0 || areaBottom < 1000;
+        if (boxed) { c.save(); c.clipRect(0, from, getWidth(), areaBottom < 1000 ? to : getHeight()); }
 
         float w = width(), kx = host.cornerRight() ? 0 : getWidth(); // the corner across from the controls
         int i = 0;
@@ -328,7 +410,8 @@ final class NotifPanel extends Panel {
             k.r.set(px - w * z / 2, py - h * z / 2, px + w * z / 2, py + h * z / 2);
             if (k.r.bottom < 0 || k.r.top > getHeight() || k.r.right < 0 || k.r.left > getWidth()) continue;
             // cards fade as they slide under the top edge
-            float show = (made < 0 ? k.in.fade() : made) * out * clamp(((made < 0 ? k.r.bottom : my + h / 2) - top) / (70 * u));
+            float show = (made < 0 ? k.in.fade() : made) * out * clamp(((made < 0 ? k.r.bottom : my + h / 2) - Math.max(top, from)) / (70 * u))
+                * (areaBottom < 1000 ? clamp((to - (made < 0 ? k.r.top : my - h / 2)) / (70 * u)) : 1);
             if (show <= 0.004f) continue;
             behind(c, k, show, cx - w / 2 + shift, w);
             show *= Math.max(0, 1 - 0.8f * Math.abs(k.x.x) / getWidth()) * (1 - gone);
@@ -345,6 +428,7 @@ final class NotifPanel extends Panel {
             if (soft != k.soft) { k.soft = soft; float b = soft * 1.6f * u; k.face.setRenderEffect(soft == 0 ? null : RenderEffect.createBlurEffect(b, b, Shader.TileMode.DECAL)); }
             c.drawRenderNode(k.face);
         }
+        if (boxed) c.restore();
         if (cards.isEmpty()) {
             center(c, NotifService.self == null ? "Turn on notification access in Glass Center" : "No notifications",
                 cx + shift, listTop + 60 * u + (clearIn.go.x - 1) * 44 * u, 21 * u, getWidth() - 40 * u, 0xB3FFFFFF, clearIn.fade() * out, false);
@@ -445,12 +529,14 @@ final class NotifPanel extends Panel {
     private final Runnable longPress = this::held;
     private void held() {
         if (mode != 0) return;
-        if (hit == null) { // an empty spot: the clock editor
+        if (hit == null) { // an empty spot or the clock: edit mode, the same one as on the controls
             if (host.demo || UnlockActivity.locked(getContext())) return;
-            longDone = true; buzz(HapticFeedbackConstants.LONG_PRESS); edit(true);
+            longDone = true; host.controls.setEdit(true);
             return;
         }
-        longDone = true; hit.expanded = !hit.expanded; hit.x.v += 60 * u;
+        longDone = true;
+        if (hit.group != null) toggle(hit); else hit.expanded = !hit.expanded;
+        hit.x.v += 60 * u;
         buzz(HapticFeedbackConstants.LONG_PRESS);
         kick();
     }
@@ -462,7 +548,7 @@ final class NotifPanel extends Panel {
             case MotionEvent.ACTION_DOWN:
                 downX = lastX = x; downY = lastY = y; vx = vy = 0; lastT = e.getEventTime();
                 mode = 0; longDone = false; fling = 0; hit = null; over = 0;
-                if (!clear.contains(x, y)) for (Card c : cards) if (!c.gone && c.r.contains(x, y)) { hit = c; break; }
+                if (!clear.contains(x, y) && y < listBottom() && (areaTop == 0 || y > listTop)) for (Card c : cards) if (!c.gone && c.r.contains(x, y)) { hit = c; break; }
                 if (!clear.contains(x, y)) postDelayed(longPress, hit != null ? 480 : 600);
                 return true;
             case MotionEvent.ACTION_MOVE:
@@ -519,7 +605,26 @@ final class NotifPanel extends Panel {
         }
         return true;
     }
+    private void toggle(Card g) {
+        for (StatusBarNotification s : g.group) if (g.open) opened.remove(s.getKey()); else opened.add(s.getKey());
+        if (!host.demo) load(NotifService.list());
+        kick();
+    }
+    /** A swipe on a group does to all of it what it does to one. Opening or expanding it shows what is inside. */
+    private void swipedGroup(Card g, int act, int dir) {
+        if (act == 2 || act == 3) { toggle(g); return; }
+        leave(g, dir);
+        for (StatusBarNotification s : g.group) {
+            cleared.add(mark(s));
+            if (act == 5 && s.getNotification().actions != null) for (Notification.Action a : s.getNotification().actions)
+                if (a.getSemanticAction() == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ) try { a.actionIntent.send(); } catch (Exception ignored) { }
+            if (act == 4) NotifService.snooze(s.getKey());
+            else if (!s.isClearable()) NotifService.hide(getContext(), s);
+            else NotifService.dismiss(s.getKey());
+        }
+    }
     private void swiped(Card c, int act, int dir) {
+        if (c.group != null) { swipedGroup(c, act, dir); return; }
         switch (act) {
             case 1: remove(c, dir); break;
             case 2: openCard(c); break;
@@ -545,6 +650,7 @@ final class NotifPanel extends Panel {
         c.x.v = dir * Math.max(500 * u, Math.min(2600 * u, Math.abs(c.x.v)));
     }
     private void remove(Card c, int dir) {
+        if (c.group != null) { swipedGroup(c, 1, dir); return; }
         leave(c, dir);
         if (c.s == null) return;
         if (c.fixed) NotifService.hide(getContext(), c.s); else NotifService.dismiss(c.key);
@@ -559,6 +665,7 @@ final class NotifPanel extends Panel {
         }
         if (hit == null) { hide(); return; }
         tick();
+        if (hit.group != null) { toggle(hit); return; }
         for (int i = 0; i < hit.buttons.size(); i++) if (onButton(hit, hit.buttons.get(i), x, y)) {
             Notification.Action a = hit.actions.get(i);
             // a reply needs a keyboard, so those open the app instead
