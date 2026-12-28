@@ -49,6 +49,8 @@ final class NotifPanel extends Panel {
         float late = Math.min(0.35f, 0.028f * d);
         float to = host.closing ? o : !host.dragging ? 1 : o < 1 ? Math.max(0, (o - late) / (1 - late)) : 1 + (o - 1) * (0.6f + 0.14f * place);
         if (since < 0.017f * d / speed) to = Math.min(to, a.held); else a.held = to;
+        float hand = handTarget(d);
+        if (!Float.isNaN(hand)) to = a.held = hand;
         if (host.closing) { a.go.tune(1100 * speed, 1); a.size.tune(1100 * speed, 1); }
         else { a.go.tune((330 - 9 * d) * speed, 0.35f + 0.65f * bounce); a.size.tune((270 - 7 * d) * speed, 0.22f + 0.65f * bounce); }
         a.go.target = a.size.target = to;
