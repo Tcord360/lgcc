@@ -61,15 +61,37 @@ final class Host extends FrameLayout {
     boolean lazy;
     void fillNotifs() { if (lazy) { lazy = false; notifs.layoutAll(); notifs.flight(1); kick(); } }
     private float cover() { return Math.min(1, open.x * 1.25f); }
-    // The navigation bar is left alone: hiding it makes the app underneath lay itself out again, which shows as a jump.
-    // The panel lies above the bar, so it draws the gesture handle again in the same place.
+    // With gesture navigation the bar is hidden while the panel is open, so a swipe up from the bottom closes the panel
+    // instead of leaving the app. The panel draws the handle itself, so it never seems to go, and keeps its first picture,
+    // so the app laying itself out again underneath is never seen.
+    static boolean gestures(android.content.Context c) { return android.provider.Settings.Secure.getInt(c.getContentResolver(), "navigation_mode", 0) == 2; }
+    /** True while the navigation bar is hidden. */
+    private boolean barGone;
+    private long barBack;
+    private float veil;
+    /** The app underneath takes a moment to move back once the bar returns. */
+    private static final int REFLOW = 170;
+    private void showBar() {
+        if (!barGone) return;
+        barGone = false; barBack = SystemClock.uptimeMillis();
+        WindowInsetsController k = isAttachedToWindow() ? getWindowInsetsController() : null;
+        if (k != null) k.show(WindowInsets.Type.navigationBars());
+    }
+    private void hideBar() {
+        if (barGone || demo || homeZone == 0) return;
+        WindowInsetsController k = isAttachedToWindow() ? getWindowInsetsController() : null;
+        if (k != null) {
+            k.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            k.hide(WindowInsets.Type.navigationBars()); barGone = true;
+        }
+    }
     private final RectF handle = new RectF();
     /** How far up from the bottom a touch belongs to the system's Home gesture. 0 without gesture navigation. */
     private float homeZone;
     private void measureHandle() {
         handle.setEmpty(); homeZone = 0;
         android.content.ContentResolver cr = getContext().getContentResolver();
-        if (android.provider.Settings.Secure.getInt(cr, "navigation_mode", 0) != 2) return;
+        if (!gestures(getContext())) return;
         WindowMetrics m = getContext().getSystemService(WindowManager.class).getMaximumWindowMetrics();
         homeZone = m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures()).bottom;
         // Samsung lets the handle be turned off
@@ -109,7 +131,8 @@ final class Host extends FrameLayout {
     }
 
     void dragTo(float p) {
-        dragging = true; closing = false;
+        dragging = true; closing = false; veil = 0;
+        if (p < 0.97f) showBar();
         spread((p - 1) * 0.55f * getHeight());
         open.snap(p <= 0 ? 0 : p > 1 ? 1 + 0.30f * (1 - 1 / (1 + (p - 1) * 1.2f)) : p);
         kick();
@@ -202,6 +225,8 @@ final class Host extends FrameLayout {
     void hide() { settle(false); }
     private void settle(boolean go) {
         if (!go && !closing && onClosing != null) onClosing.run();
+        if (go) veil = 0;
+        else if (!closing) { showBar(); if (SystemClock.uptimeMillis() - barBack < REFLOW) veil = cover(); }
         if (spread.x != 0) unspread(0);
         dragging = false; closing = !go; open.target = go ? 1 : 0;
         open.tune((go ? 260 : 560) * speed, 1); // the background never wobbles; each button brings its own bounce
@@ -254,7 +279,13 @@ final class Host extends FrameLayout {
     /** Advances everything by dt seconds. */
     boolean frame(float dt) {
         boolean more = !dragging && open.step(dt);
-        if (closing && open.x <= 0.01f) {
+        // only once the picture covers everything
+        if (!closing && open.target == 1 && open.x >= 0.9f) hideBar();
+        if (closing && veil > 0) { // the buttons are leaving already; the blur waits until the app underneath is back in place
+            if (SystemClock.uptimeMillis() - barBack >= REFLOW) veil = Math.max(0, veil - dt / 0.13f);
+            more = true;
+        }
+        if (closing && open.x <= 0.01f && veil <= 0) {
             open.snap(0); closing = false;
             if (onClosed != null) post(onClosed);
             invalidate();
@@ -275,7 +306,7 @@ final class Host extends FrameLayout {
         content(c);
         if (!demo && !handle.isEmpty()) {
             flat.setShader(null); flat.setStyle(Paint.Style.FILL); flat.setColor(Panel.WHITE);
-            flat.setAlpha((int) (200 * Panel.clamp(cover())));
+            flat.setAlpha((int) (200 * Panel.clamp(closing ? Math.max(veil, cover()) : cover())));
             c.drawRoundRect(handle, handle.height() / 2, handle.height() / 2, flat);
         }
         // the real capsule lies right below this window, so an opening of its exact shape puts it in front
@@ -285,7 +316,7 @@ final class Host extends FrameLayout {
         c.drawBitmap(islandPic, islandAt.left, islandAt.top, flat);
     }
     private void content(Canvas c) {
-        if (glass.ready()) glass.backdrop(c, cover());
+        if (glass.ready()) glass.backdrop(c, closing ? Math.max(veil, cover()) : cover());
         super.dispatchDraw(c);
         if (marker) { flat.setColor(0xFFFF00FF); c.drawRect(0, getHeight() - 14, 14, getHeight(), flat); }
         float a = Panel.clamp((open.x - 0.3f) / 0.6f) * (1 - controls.editing());

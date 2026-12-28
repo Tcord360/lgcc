@@ -231,7 +231,7 @@ public class MainActivity extends Activity {
 
         startGroup("Blur");
         slider("Background", "bgblur", 0, 100); slider("Glass", "glblur", 0, 100); slider("Dimming", "dim", 0, 100);
-        if (Build.VERSION.SDK_INT >= 34) toggle("Live background", "Slow color changes, about three a second", "live");
+        if (Build.VERSION.SDK_INT >= 34) toggle("Live background", "Slow color changes, about three a second. Only with button navigation", "live");
         if (Build.VERSION.SDK_INT >= 34) {
             boolean ok = Helper.allowed(this), on = Helper.wanted(this);
             LinearLayout r2 = line("Real-time background", "Follows a video behind the panel, about 20 times a second. Uses more battery.", ok ? null : "Needs ADB");
