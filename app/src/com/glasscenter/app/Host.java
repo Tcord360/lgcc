@@ -275,34 +275,7 @@ final class Host extends FrameLayout {
     }
 
     private boolean landed;
-    /** For the animation editor, which moves time itself. */
-    boolean frozen;
-    private Anim sprung; private boolean sprungControl; private float sprungTo;
-    /** Puts one page exactly where the hand-made animation a has it, time seconds after it began. */
-    void pose(boolean control, Anim a, float time) {
-        Panel p = control ? controls : notifs;
-        p.openAnim = a.closing ? null : a; p.closeAnim = a.closing ? a : null;
-        page.snap(control ? 0 : -1);
-        dragging = false;
-        if (a.ease == Anim.SPRING) { // springs can't be jumped to: they are run on from where they are, or again from the start
-            if (a != sprung || control != sprungControl || time <= 0 || time < sprungTo) {
-                sprung = a; sprungControl = control; sprungTo = 0;
-                p.bounce = Prefs.damping(getContext()); p.speed = Prefs.speed(getContext());
-                closing = false; was = false; closeSeconds = 0; p.flight(0);
-                open.snap(0); open.target = 1; open.tune(260 * p.speed, 1);
-            }
-            for (; sprungTo + 1 / 120f <= time; sprungTo += 1 / 120f) frame(1 / 120f);
-        } else {
-            sprung = null;
-            closing = was = a.closing; closeSeconds = a.closing ? a.total() : 0;
-            open.snap(Panel.clamp(a.closing ? 1 - time / a.total() : time / 0.25f));
-            p.seek(time);
-            for (Spring s : p.lag) s.snap(open.x);
-            p.animate(0);
-        }
-        place();
-    }
-    void kick() { if (frozen) return; if (!running) { running = true; frameAt = 0; postOnAnimation(step); } }
+    void kick() { if (!running) { running = true; frameAt = 0; postOnAnimation(step); } }
     private final Runnable step = this::tickFrame;
     private void tickFrame() {
         long now = SystemClock.uptimeMillis();

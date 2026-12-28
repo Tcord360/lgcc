@@ -307,14 +307,14 @@ final class ControlPanel extends Panel {
         return true;
     }
 
-    @Override float unit(int w, int h) { return Math.min(w / 494f, h / 1130f) * Prefs.controlScale(getContext()); }
+    @Override float unit(int w, int h) { return scaleFor(getContext(), w, h); }
     @Override void arrange(int w, int h) {
         Context q = getContext();
         round = Prefs.get(q, "round"); ripple = Prefs.get(q, "ripple") * 2; icons = Prefs.get(q, "icons"); style = Prefs.raw(q, "iconstyle"); status = Prefs.raw(q, "status") == 1; give = Prefs.give(q);
         version++;
         loadAnims(0);
         x0 = (w - 484 * u) / 2; // the grid itself is 13..471
-        y0 = Math.max(0, Math.min(h - 1130 * u, top - 58 * u));
+        y0 = downFrom(h, top, u);
     }
     /** 0 when not editing. Reported from the target so gestures switch over at once. */
     float editing() { return edit.target == 0 && edit.x < 0.02f ? 0 : clamp(Math.max(edit.x, 0.03f)); }
@@ -467,7 +467,12 @@ final class ControlPanel extends Panel {
     private float far(Tile t) { return t.row * 0.8f + (host.cornerRight() ? 4 - t.col - t.cw : t.col) * 0.9f; }
     /** Puts every button at the same point of its arrival, without motion. */
     /** The point hand-made paths are measured from (the middle of the grid), and the pixels in one of their units. */
-    void reference(float[] out) { out[0] = x0 + 242 * u; out[1] = y0 + (TOP + 3 * PITCH) * u; out[2] = u; }
+    static void reference(Context c, int w, int h, int top, float[] out) {
+        float u = scaleFor(c, w, h);
+        out[0] = (w - 484 * u) / 2 + 242 * u; out[1] = downFrom(h, top, u) + (TOP + 3 * PITCH) * u; out[2] = u;
+    }
+    private static float scaleFor(Context c, int w, int h) { return Math.min(w / 494f, h / 1130f) * Prefs.controlScale(c); }
+    private static float downFrom(int h, int top, float u) { return Math.max(0, Math.min(h - 1130 * u, top - 58 * u)); }
     @Override void flight(float at) { for (Tile t : all) { t.go.snap(at); t.size.snap(at); t.held = at; } since = at < 1 ? 0 : 1; ran(at); }
     private float since; private int budget;
     private boolean arrive(float dt) {
