@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.glasscenter.app"
-    android:versionCode="39" android:versionName="2.28">
+    android:versionCode="40" android:versionName="2.29">
     <!-- targetSdk 28 on purpose: newer targets are not allowed to switch Wi-Fi / Bluetooth directly. -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28"/>
     <!-- Only for updates from GitHub (Updater.java). -->
@@ -11,7 +11,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.BLUETOOTH"/>
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>
-    <!-- Android shows nearby Wi-Fi networks only to apps with this (PickActivity.java). -->
+    <!-- Android shows nearby Wi-Fi networks only to apps with this (Picker.java). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>

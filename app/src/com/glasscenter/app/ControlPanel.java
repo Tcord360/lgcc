@@ -64,7 +64,7 @@ final class ControlPanel extends Panel {
         boolean slider() { return id == BRIGHT || id == VOLUME; }
     }
 
-    private final Sys sys;
+    final Sys sys;
     private final List<Tile> all = new ArrayList<>(), grid = new ArrayList<>(), tray = new ArrayList<>();
     private final Spring edit = new Spring(0, 1, 1);
     float x0, y0, bright, vol, downX, downY, startVal, lastX, lastY, vel, grabX, grabY, trayX, trayMax, time;
@@ -880,8 +880,9 @@ final class ControlPanel extends Panel {
         eaten = true;
         if (h != null && (h.id == Sys.WIFI || h.id == Sys.BT || h.id == Sys.SHARE)) { // these have a menu of their own
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            if (h.id == Sys.SHARE) sys.screen(h.id); else sys.start(PickActivity.menu(getContext(), h.id == Sys.BT));
-            hit = null; hide();
+            h.press.target = 1; h.stretch.target = 0;
+            hit = null;
+            if (h.id == Sys.SHARE) { sys.screen(h.id); hide(); } else host.menu(h.id == Sys.BT);
             return;
         }
         if (h != null) { h.press.target = 1; h.stretch.target = 0; }
@@ -1125,8 +1126,10 @@ final class ControlPanel extends Panel {
         if (t.id == MEDIA) { mediaTap(t, x, y); return; }
         if (t.id == CLOCK) { if (!sys.tap(Sys.ALARM)) hide(); return; }
         if (t.id >= Ext.BASE) { tapOther(t); return; }
-        // on a wide tile the text opens the full settings screen, the icon switches
-        if (t.wide() && (t.id == Sys.WIFI || t.id == Sys.BT) && (t.ch > 1 ? y > t.r.centerY() : x > t.r.left + 92 * u)) { sys.screen(t.id); hide(); return; }
+        // on a wide tile the text opens the menu, the icon switches
+        if (t.wide() && (t.id == Sys.WIFI || t.id == Sys.BT) && (t.ch > 1 ? y > t.r.centerY() : x > t.r.left + 92 * u) && !UnlockActivity.locked(getContext())) {
+            host.menu(t.id == Sys.BT); return;
+        }
         boolean want = !t.on;
         t.pop.v += 9; push(t);
         if (sys.tap(t.id)) {
