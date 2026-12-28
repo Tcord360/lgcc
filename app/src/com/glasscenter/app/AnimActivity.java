@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.*;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -132,13 +133,15 @@ public class AnimActivity extends Activity {
             long now = SystemClock.uptimeMillis();
             if (now >= holdUntil) {
                 time += Math.min(0.05f, (now - last) / 1000f);
-                if (time >= length()) { time = length(); playing = false; }
+                if (time >= length()) { time = length(); playing = false; stage.postDelayed(back, 450); }
                 show();
             }
             last = now;
             if (playing) stage.postOnAnimation(this);
         }
     };
+    private final Runnable back = () -> { if (!playing) away(false); };
+    private void away(boolean gone) { if (sheet != null && sheet.getVisibility() != View.GONE) sheet.setVisibility(gone ? View.INVISIBLE : View.VISIBLE); }
     /** Seconds the whole animation takes. */
     private float length() { return draft.ease == Anim.SPRING ? 1.2f : draft.total(); }
     private void play() {
@@ -146,6 +149,7 @@ public class AnimActivity extends Activity {
         time = 0; playing = true; last = SystemClock.uptimeMillis();
         holdUntil = last + (draft.closing ? 500 : 250); // a closing is seen at rest first
         show();
+        stage.removeCallbacks(back); away(true);
         stage.removeCallbacks(step); stage.postOnAnimation(step);
     }
     /** Draws everything as it is at this moment. */
@@ -154,7 +158,7 @@ public class AnimActivity extends Activity {
         host.pose(!asCards, draft, time);
         stage.invalidate(); timeline.invalidate(); label();
     }
-    private void seek(float t) { playing = false; time = Math.max(0, Math.min(length(), t)); show(); }
+    private void seek(float t) { playing = false; away(false); time = Math.max(0, Math.min(length(), t)); show(); }
 
     private void showEditor(Anim from, int index) {
         draft = from; at = index; // list is read afresh after leaving, so changing this one in place is safe
@@ -170,6 +174,7 @@ public class AnimActivity extends Activity {
 
         FrameLayout r = new FrameLayout(this); r.setBackgroundColor(0xFF000000);
         r.addView(screen(m), new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
+        r.setBackground(new BitmapDrawable(getResources(), sample)); // what is behind is there before the panel is
         stage = new Stage(this, m);
         r.addView(stage, new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
         screenBox = r;
@@ -179,20 +184,29 @@ public class AnimActivity extends Activity {
         panel.setBackground(round((ui.bg & 0xFFFFFF) | 0xF2000000, 26)); panel.setPadding(dp(10), dp(10), dp(10), dp(10)); panel.setClickable(true);
         sheet = panel;
 
-        options = new ScrollView(this); options.setVisibility(View.GONE);
+        TextView tweak = small("Tweak", null), times = small("Timeline", null);
+        panel.addView(row(tweak, times));
+        options = new ScrollView(this);
         options.addView(options());
-        panel.addView(options, new LinearLayout.LayoutParams(-1, (int) (m.getBounds().height() * 0.36f)));
+        panel.addView(options, new LinearLayout.LayoutParams(-1, (int) (m.getBounds().height() * 0.34f)));
+        LinearLayout keysPage = new LinearLayout(this); keysPage.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(keysPage);
+        java.util.function.Consumer<Boolean> tab = timed -> {
+            options.setVisibility(timed ? View.GONE : View.VISIBLE); keysPage.setVisibility(timed ? View.VISIBLE : View.GONE);
+            tweak.setBackground(round(timed ? ui.track : ui.strong, 14)); tweak.setTextColor(timed ? ui.text : ui.onStrong);
+            times.setBackground(round(timed ? ui.strong : ui.track, 14)); times.setTextColor(timed ? ui.onStrong : ui.text);
+        };
+        tweak.setOnClickListener(v -> tab.accept(false)); times.setOnClickListener(v -> tab.accept(true));
+        tab.accept(false);
 
         keyLabel = text("", 13, ui.soft); keyLabel.setGravity(Gravity.CENTER); keyLabel.setPadding(0, dp(4), 0, dp(4));
-        panel.addView(keyLabel);
+        keysPage.addView(keyLabel);
         timeline = new Timeline(this);
-        panel.addView(timeline, -1, dp(132));
-        panel.addView(row(small("+ Key", v -> addKey()), small("Delete", v -> deleteKey()), small("\u2039 10 ms", v -> nudge(-10, 0)), small("10 ms \u203a", v -> nudge(10, 0))), space(6));
+        keysPage.addView(timeline, -1, dp(150));
+        keysPage.addView(row(small("+ Key", v -> addKey()), small("Delete", v -> deleteKey()), small("\u2039 10 ms", v -> nudge(-10, 0)), small("10 ms \u203a", v -> nudge(10, 0))), space(6));
         TextView glide = small(draft.smooth ? "Smooth" : "Sharp", null);
         glide.setOnClickListener(v -> { draft.smooth = !draft.smooth; glide.setText(draft.smooth ? "Smooth" : "Sharp"); show(); });
-        panel.addView(row(small("\u2212 1%", v -> nudge(0, -0.01f)), small("+ 1%", v -> nudge(0, 0.01f)), glide, small("Options", v -> {
-            options.setVisibility(options.getVisibility() == View.GONE ? View.VISIBLE : View.GONE);
-        })), space(6));
+        keysPage.addView(row(small("\u2212 1%", v -> nudge(0, -0.01f)), small("+ 1%", v -> nudge(0, 0.01f)), glide), space(6));
         TextView save = small("Save", v -> {
             String n = name.getText().toString().trim();
             if (!n.isEmpty()) draft.name = n;
@@ -216,6 +230,7 @@ public class AnimActivity extends Activity {
         Toast.makeText(this, draft.closing ? "Draw on the screen to where it should go" : "Draw on the screen from where it should come", Toast.LENGTH_LONG).show();
     }
     private FrameLayout screenBox;
+    private Bitmap sample;
     private EditText name;
     private void hideSheet(boolean hide) { sheet.setVisibility(hide ? View.GONE : View.VISIBLE); chip.setVisibility(hide ? View.VISIBLE : View.GONE); }
 
@@ -227,8 +242,11 @@ public class AnimActivity extends Activity {
         host = new Host(this, sys, true);
         host.demo = true; host.frozen = true; host.lazy = false;
         host.notifs.demo();
-        host.setShot(Glass.shot(this, Preview.sample(scene, w, h, w / 494f)), m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top);
-        host.addOnLayoutChangeListener((v, a, b, c, d2, e, f, g, i) -> v.post(this::show));
+        // half size: it is only ever seen blurred, or as the backdrop
+        sample = Preview.sample(scene, w / 2, h / 2, w / 988f);
+        host.setShot(Glass.shot(this, sample), m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top);
+        // once, when it first gets its size; doing this on every layout made the screen redo itself without end
+        host.addOnLayoutChangeListener((v, a, b, c, d2, e, f, g, i) -> { if (c - a != g - e || d2 - b != i - f) v.post(this::show); });
         return host;
     }
     private void newScreen() {
@@ -236,6 +254,7 @@ public class AnimActivity extends Activity {
         screenBox.removeViewAt(0);
         WindowMetrics m = getSystemService(WindowManager.class).getMaximumWindowMetrics();
         screenBox.addView(screen(m), 0, new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
+        screenBox.setBackground(new BitmapDrawable(getResources(), sample));
     }
 
     private View options() {
@@ -324,7 +343,7 @@ public class AnimActivity extends Activity {
         String at = Math.round(time * 1000) + " of " + Math.round(length() * 1000) + " ms";
         if (draft.ease == Anim.KEYS && selected >= 0 && selected < keys())
             at = "Keyframe " + (selected + 1) + ": " + Math.round(draft.keys[2 * selected] * draft.ms) + " ms, " + Math.round(draft.keys[2 * selected + 1] * 100) + "% of the way";
-        keyLabel.setText(at);
+        if (!at.contentEquals(keyLabel.getText())) keyLabel.setText(at);
     }
 
     /** Time runs right, progress up. Drag a diamond to retime it, or drag anywhere else to scrub. */
@@ -451,7 +470,7 @@ public class AnimActivity extends Activity {
         @Override public boolean onTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    playing = false; drawing = true; drawn.clear(); drawn.add(snapped(e.getX(), e.getY()));
+                    playing = false; removeCallbacks(back); away(false); drawing = true; drawn.clear(); drawn.add(snapped(e.getX(), e.getY()));
                     was = sheet.getVisibility() == View.VISIBLE;
                     time = draft.closing ? 0 : length(); show(); // everything at rest while drawing
                     break;
