@@ -5,10 +5,9 @@ targetSdk is 28 on purpose. Higher targets may not switch Wi-Fi or Bluetooth dir
 
 Icons: Phosphor (MIT licence, https://phosphoricons.com), converted by `icons.py`.
 
-## Direct controls (2.2)
-`Power.java` is a small helper process that the one ADB command starts through `start.sh` (written by `Link.java`).
-It runs with ADB's rights until the phone restarts, only answers Glass Center, and only knows a fixed list of actions.
-No control opens the phone's own quick panel. `stop.sh` undoes the command.
+## Controls Android keeps to itself
+No app may switch airplane mode, mobile data, hotspot, power saving and the like, so those open the matching settings screen.
+The ADB helper that switched them (2.2 to 2.18) was removed: Samsung restarts ADB when the USB mode changes, which ended it.
 
 ## Controls of other apps (2.7)
 `Ext.java` finds apps whose content provider has the intent action `com.glasscenter.controls.PROVIDER` and the meta-data

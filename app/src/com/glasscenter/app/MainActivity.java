@@ -218,8 +218,7 @@ public class MainActivity extends Activity {
         startGroup(null);
         if (Build.VERSION.SDK_INT >= 34) toggle("Keep floating capsule in front", "For MaterialCapsule and similar apps", "island");
         startGroup(null);
-        boolean adb = Helper.allowed(this) && Link.ready();
-        line("ADB extras", "Hotspot, mobile data, airplane mode, power saving, screen recorder and more", adb ? "On" : Helper.allowed(this) ? "Not running" : "Needs ADB")
+        line("Computer permission", "Real-time background, and switching location and extra dim in place", Helper.allowed(this) ? "Given" : "Not given")
             .setOnClickListener(v -> startActivity(new Intent(this, AdbActivity.class)));
     }
 
@@ -243,7 +242,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 34) toggle("Live background", "Slow color changes, about three a second", "live");
         if (Build.VERSION.SDK_INT >= 34) {
             boolean ok = Helper.allowed(this), on = Helper.wanted(this);
-            LinearLayout r2 = line("Real-time background", "Follows a video behind the panel, about 20 times a second. Uses more battery.", ok ? null : "Needs ADB");
+            LinearLayout r2 = line("Real-time background", "Follows a video behind the panel, about 20 times a second. Uses more battery.", ok ? null : "Needs the computer permission");
             if (ok) r2.addView(mark(on));
             r2.setOnClickListener(v -> { if (!ok) startActivity(new Intent(this, AdbActivity.class)); else { Sys.realtime(this, !on); build(true); } });
         }

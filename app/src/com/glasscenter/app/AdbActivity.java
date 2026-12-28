@@ -8,11 +8,10 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 
-/** Explains the one ADB command: first what it does and the risks, then the steps. */
+/** Explains the one ADB command that gives Glass Center a permission: first what it is for, then the steps. */
 public class AdbActivity extends Activity {
-    private static final String DIR = "./adb shell sh /sdcard/Android/data/" + Power.PKG + "/files/";
-    static String command(Context c) { return DIR + "start.sh"; }
-    static String undo(Context c) { return DIR + "stop.sh"; }
+    static String command(Context c) { return "./adb shell pm grant " + c.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS"; }
+    static String undo(Context c) { return "./adb shell pm revoke " + c.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS"; }
 
     private Ui ui; private float d; private LinearLayout col; private boolean understood, wasDone;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -20,11 +19,10 @@ public class AdbActivity extends Activity {
         @Override public void run() { if (ok() != wasDone) build(); main.postDelayed(this, 1000); }
     };
 
-    private boolean ok() { return Helper.allowed(this) && Link.ready(); }
+    private boolean ok() { return Helper.allowed(this); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        Link.prepare(this);
         ui = new Ui(this); d = getResources().getDisplayMetrics().density;
         if (b != null) understood = b.getBoolean("understood");
         ScrollView s = new ScrollView(this); s.setBackgroundColor(ui.bg); s.setFitsSystemWindows(true); s.setVerticalScrollBarEnabled(false);
@@ -41,18 +39,15 @@ public class AdbActivity extends Activity {
     private void build() {
         col.removeAllViews();
         wasDone = ok();
-        if (wasDone) done(); else if (Helper.allowed(this) && Prefs.of(this).getBoolean("helped", false)) again(); else if (understood) steps(); else warning();
+        if (wasDone) done(); else if (understood) steps(); else warning();
     }
 
     private void warning() {
         title("Read this first");
-        card(null, "Android doesn't let any app switch things like hotspot, mobile data or airplane mode. ADB, the tool developers use from a computer, can. This one command starts a small Glass Center helper with ADB's rights.");
-        card("What it is used for",
-            "\u2022 Hotspot, mobile data, airplane mode, power saving, NFC, location, dark mode, Eye comfort shield, Always On Display and Extra dim\n\u2022 Opening Screen recorder, Quick Share, Dolby Atmos and Modes\n\u2022 Real-time background\n\nThe helper can only do what is on this list, and only when Glass Center asks. Glass Center uses the internet only to fetch its own updates from GitHub, and the helper never uses it.");
-        card("What it does not do",
-            "\u2022 It does not root the phone or unlock the bootloader, so it does not trip Knox\n\u2022 It does not change, replace or delete system files\n\u2022 It does not change any setting until you tap a control");
+        card(null, "One command from a computer gives Glass Center a permission Android doesn't offer on the phone. It is given once and stays after restarts and updates. Nothing keeps running for it.");
+        card("What it is used for", "\u2022 Real-time background\n\u2022 Switching location and Extra dim without opening settings\n\u2022 Making dark mode switch reliably");
         card("What to watch out for",
-            "\u2022 ADB's rights are strong. The helper keeps them in the background until you restart the phone\n\u2022 After every restart you have to run the command again\n\u2022 You need USB debugging. While it is on, anyone with your unlocked phone and a cable could use it\n\u2022 Some banking and work apps refuse to run while USB debugging is on\n\u2022 If this is a work phone, ask first: your company may not allow it\n\u2022 Only run the exact command on the next screen. Other ADB commands can do real harm");
+            "\u2022 The permission lets an app change many system settings\n\u2022 You need USB debugging for the command. You can turn it off afterwards\n\u2022 If this is a work phone, ask first\n\u2022 Only run the exact command on the next screen");
         card("Undoing it", "Run the undo command on the next screen, or uninstall Glass Center.");
         button("I understand, show me how", true, () -> { understood = true; build(); });
         button("Not now", false, this::finish);
@@ -71,49 +66,12 @@ public class AdbActivity extends Activity {
         code(undo(this));
     }
 
-    private void again() {
-        title("Run the command again");
-        card(null, "The helper isn't running. It stops when the phone restarts, and it can stop when you turn USB debugging off.");
-        card("Connect your phone and run this", "Turn on USB debugging first if it is off. Open the terminal in the platform-tools folder.");
-        code(command(this));
-        status("Waiting for the command\u2026");
-        stops();
-        button("Show all the steps", false, () -> { Prefs.of(this).edit().putBoolean("helped", false).apply(); understood = true; build(); });
-        button("Not now", false, this::finish);
-    }
-
     private void done() {
-        Prefs.of(this).edit().putBoolean("helped", true).apply();
         title("All set");
-        card(null, "The helper is running. All controls now switch directly, without Samsung's panel. You can turn on Real-time background in the Glass tab.");
-        card("USB debugging", "You can unplug the cable. Then try turning USB debugging off and tap a control. If this message comes back, your phone needs USB debugging to stay on for the helper.");
-        card("After a restart", "Run the same command again.");
-        stops();
+        card(null, "Glass Center has the permission. It stays after restarts and updates, so there is nothing to run again. You can turn on Real-time background in the Glass tab.");
         card("To undo it", "Turn off Real-time background first, then run this, or uninstall the app.");
         code(undo(this));
         button("Done", true, this::finish);
-    }
-
-    /** What usually ends the helper, and the record of what happened this time. */
-    private void stops() {
-        card("If it stops by itself", "In Developer options, set Default USB configuration to \"Charging phone only\" (or \"No data transfer\"), turn on Disable adb authorization timeout, and leave USB debugging on. Turn off Auto Blocker under Security and privacy. Then run the command again.");
-        button("Open Developer options", false, () -> {
-            try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); } catch (Exception e) { Toast.makeText(this, "Open it from Settings", Toast.LENGTH_SHORT).show(); }
-        });
-        button("Copy helper report", false, () -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("helper", report()));
-            Toast.makeText(this, "Report copied. Paste it in the chat", Toast.LENGTH_SHORT).show();
-        });
-    }
-    private String report() {
-        StringBuilder b = new StringBuilder("Glass Center " + Updater.version(this) + ", " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
-            + "\nhelper answers: " + (Link.ready() ? "yes" : "no") + "\n");
-        b.append("last seen: ").append(read("helper.seen")).append('\n').append(read("helper.log"));
-        return b.toString();
-    }
-    private String read(String name) {
-        try { return new String(java.nio.file.Files.readAllBytes(new java.io.File(getExternalFilesDir(null), name).toPath()), "UTF-8").trim(); }
-        catch (Exception e) { return "nothing recorded"; }
     }
 
     private void title(String s) { TextView t = text(s, 28, ui.text, false); t.setPadding(dp(8), 0, 0, dp(18)); col.addView(t); }

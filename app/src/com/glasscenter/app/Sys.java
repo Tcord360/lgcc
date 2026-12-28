@@ -120,9 +120,9 @@ final class Sys {
                     if (!Settings.System.canWrite(c)) return askWrite();
                     Settings.System.putInt(r, Settings.System.ACCELEROMETER_ROTATION, on ? 1 : 0);
                     return true;
-                case DARK: if (Link.ready()) return direct(DARK, !on); dark(!on); return true;
+                case DARK: dark(!on); return true;
                 case SYNC: ContentResolver.setMasterSyncAutomatically(!on); return true;
-                // These switch by themselves after the adb command; without it they throw and end up below.
+                // These switch by themselves once the permission is given from a computer; without it they throw and end up below.
                 case LOCATION:
                     Settings.Secure.putInt(r, Settings.Secure.LOCATION_MODE, on ? 0 : 3);
                     return true;
@@ -157,7 +157,6 @@ final class Sys {
                 case SYSTEM: return act(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
             }
         } catch (Exception e) { /* no permission for the direct switch: fall through */ }
-        if (Link.needs(id)) return direct(id, !on);
         return screen(id);
     }
 
@@ -172,7 +171,7 @@ final class Sys {
             main.postDelayed(() -> {
                 try { m.disableCarMode(2); } catch (Exception e) { try { m.disableCarMode(0); } catch (Exception ignored) { } }
             }, 150);
-            main.postDelayed(() -> { if (isOn(DARK) != want) tell("Dark mode didn't switch. Set up ADB extras to make it work"); }, 1500);
+            main.postDelayed(() -> { if (isOn(DARK) != want) tell("Dark mode didn't switch"); }, 1500);
         }, 350);
     }
 
@@ -200,37 +199,24 @@ final class Sys {
         Notification.Action a = NotifService.stopper(NotifService.recorder());
         boolean sent = false;
         try { if (a != null) { a.actionIntent.send(); sent = true; } } catch (Exception ignored) { }
-        if (!sent && Link.ready()) { Link.set(c, RECORD, false, (r, said) -> { }); sent = true; }
         main.postDelayed(() -> { if (isOn(RECORD)) tell("Still recording. Stop it with the red button at the top"); }, sent ? 2500 : 0);
         return true;
     }
-    /** Asks the helper. Samsung's panel is never opened for this. Returns false when the glass panel has to make way. */
-    private boolean direct(int id, boolean want) {
-        if (!Link.ready()) { start(new Intent(c, AdbActivity.class)); return false; }
-        CoreService core = CoreService.self;
-        if (Power.pressed(id) && core != null) { // these bring up something of their own, so the panel goes first
-            core.after(() -> Link.set(c, id, true, (r, said) -> {
-                if (r == Power.OK) return;
-                if (id == DOLBY) go(Settings.ACTION_SOUND_SETTINGS);
-                else core.toast(r == Power.NOT_ADDED ? "Add " + Tiles.name(id) + " to Samsung's quick panel once, then this works" : Tiles.name(id) + " didn't open. " + said);
-            }));
-            return false;
-        }
-        Link.set(c, id, want, (r, said) -> {
-            if (r != Power.OK && id == SAVER && charging()) { tell("Power saving can't switch while charging"); return; }
-            if (r != Power.OK) { tell(Tiles.name(id) + " didn't switch" + (said.isEmpty() ? "" : ": " + said)); return; }
-            boolean known = id == AIRPLANE || id == DATA || id == SAVER || id == LOCATION || id == DARK || id == NFC;
-            if (known) main.postDelayed(() -> { if (isOn(id) != want) tell(Tiles.name(id) + " didn't switch"); }, 2000);
-        });
-        return true;
-    }
-
     boolean screen(int id) {
         switch (id) {
             case WIFI: return go(Settings.ACTION_WIFI_SETTINGS);
             case BT: return go(Settings.ACTION_BLUETOOTH_SETTINGS);
             case DATA: return go(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.ACTION_DATA_USAGE_SETTINGS);
             case HOTSPOT: return go("android.settings.TETHER_SETTINGS", Settings.ACTION_WIRELESS_SETTINGS);
+            // no app may switch or start these, so the nearest place that can is opened
+            case NFC: return go("android.settings.panel.action.NFC", Settings.ACTION_NFC_SETTINGS);
+            case EYE: return go("android.settings.NIGHT_DISPLAY_SETTINGS", Settings.ACTION_DISPLAY_SETTINGS);
+            case AOD: return go(Settings.ACTION_DISPLAY_SETTINGS);
+            case DIM: return go(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+            case DOLBY: return go(Settings.ACTION_SOUND_SETTINGS);
+            case SHARE: return app("Quick Share", "com.samsung.android.app.sharelive");
+            case MODES: return app("Modes and Routines", "com.samsung.android.app.routines");
+            case RECORD: return act(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
             case RINGER: return go(Settings.ACTION_SOUND_SETTINGS);
             case DND: return go("android.settings.ZEN_MODE_SETTINGS", Settings.ACTION_SOUND_SETTINGS);
             case CAMERA:

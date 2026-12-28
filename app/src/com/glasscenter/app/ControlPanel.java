@@ -1103,7 +1103,7 @@ final class ControlPanel extends Panel {
         boolean want = !t.on;
         t.pop.v += 9; push(t);
         if (sys.tap(t.id)) {
-            t.on = want; t.hold = SystemClock.uptimeMillis() + (t.id == Sys.RINGER || t.id == Sys.TIMEOUT ? 0 : Link.needs(t.id) ? 4500 : 2500);
+            t.on = want; t.hold = SystemClock.uptimeMillis() + (t.id == Sys.RINGER || t.id == Sys.TIMEOUT ? 0 : 2500);
             refresh();
         } else hide();
     }
