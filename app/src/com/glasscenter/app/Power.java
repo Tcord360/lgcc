@@ -14,24 +14,33 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Power {
     /** Raise this whenever this class changes, so a helper left over from an older version replaces itself. */
-    static final int VERSION = 2;
+    static final int VERSION = 3;
     static final int SET = IBinder.FIRST_CALL_TRANSACTION, QUIT = SET + 1;
     static final int OK = 0, FAILED = 1, NOT_ADDED = 2;
     static final String PKG = "com.glasscenter.app", NAME = "glass_power";
     private static final String TOKEN = "com.glasscenter.app.Power";
 
     static final String KILL = "pkill -f " + NAME + " 2>/dev/null\n";
+    /**
+     * Keeps the helper running: whatever ends it, short of its own clean exit, it is started again. The app's file moves
+     * with every update, so it is looked up each time; after two minutes without one the app is gone and this ends.
+     * The name is part of this loop's command line, so KILL takes the loop along with the helper.
+     */
+    static String keeper() {
+        return "n=0; while :; do apk=$(pm path " + PKG + " | head -n 1 | cut -d: -f2); "
+            + "if [ -n \"$apk\" ]; then n=0; CLASSPATH=\"$apk\" app_process /system/bin --nice-name=" + NAME + " " + Power.class.getName() + " && break; "
+            + "else n=$((n+1)); [ $n -gt 40 ] && break; fi; sleep 3; done";
+    }
     /** Written to the app's own folder. Nothing is installed or changed on the system. */
     static String script() {
         return "pm grant " + PKG + " android.permission.WRITE_SECURE_SETTINGS\n"
             + KILL
-            + "apk=$(pm path " + PKG + " | head -n 1 | cut -d: -f2)\n"
-            + "if [ -z \"$apk\" ]; then echo \"Glass Center is not installed.\"; exit 1; fi\n"
-            // step out of ADB's own group, so unplugging the cable doesn't take the helper along
-            + "(echo $$ > /sys/fs/cgroup/cgroup.procs) 2>/dev/null\n"
-            + "CLASSPATH=\"$apk\" setsid app_process /system/bin --nice-name=" + NAME + " " + Power.class.getName() + " </dev/null >/dev/null 2>&1 &\n"
+            + "if [ -z \"$(pm path " + PKG + ")\" ]; then echo \"Glass Center is not installed.\"; exit 1; fi\n"
+            // step out of ADB's own group where the phone allows it, so restarting ADB doesn't take the helper along
+            + "for g in /acct /dev/cg2_bpf /sys/fs/cgroup /dev/memcg/apps; do (echo $$ > $g/cgroup.procs) 2>/dev/null; done\n"
+            + "setsid sh -c '" + keeper() + "' </dev/null >/dev/null 2>&1 &\n"
             + "sleep 2\n"
-            + "if pgrep -f " + NAME + " >/dev/null; then echo \"Done. Look at your phone.\"; else echo \"The helper did not start.\"; exit 1; fi\n";
+            + "if pidof " + NAME + " >/dev/null; then echo \"Done. Look at your phone.\"; else echo \"The helper did not start.\"; exit 1; fi\n";
     }
     static String undoScript() { return KILL + "pm revoke " + PKG + " android.permission.WRITE_SECURE_SETTINGS\necho \"Undone.\"\n"; }
 
@@ -206,7 +215,7 @@ public final class Power {
         }
         try {
             // the person stopped the app on purpose, so don't wake it up
-            while (a != null && (a.flags & ApplicationInfo.FLAG_STOPPED) != 0) { Thread.sleep(10000); a = app(); }
+            while (a != null && (a.flags & ApplicationInfo.FLAG_STOPPED) != 0) { Thread.sleep(2000); a = app(); }
             if (a != null) {
                 appUid = a.uid;
                 IBinder me = new Binder();
