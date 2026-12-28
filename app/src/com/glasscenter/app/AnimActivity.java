@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.*;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -44,8 +43,7 @@ public class AnimActivity extends Activity {
     // ---- the list ----
 
     private void showList() {
-        draft = null; stage = null; host = null; playing = false;
-        if (sys != null) { sys.release(); sys = null; }
+        draft = null; stage = null; playing = false;
         list = Anim.all(this);
         LinearLayout r = root();
         TextView h = text("Animations", 24, ui.text); h.setPadding(dp(4), dp(20), 0, dp(16)); r.addView(h);
@@ -108,8 +106,6 @@ public class AnimActivity extends Activity {
 
     // ---- the editor ----
 
-    private Host host;
-    private Sys sys;
     private Timeline timeline;
     private Curve curve;
     private View sheet;
@@ -147,15 +143,14 @@ public class AnimActivity extends Activity {
     }
     /** Draws everything as it is at this moment. */
     private void show() {
-        if (host == null || host.getWidth() == 0) return;
-        host.pose(!asCards, draft, time);
+        if (stage == null) return;
         stage.invalidate(); timeline.invalidate(); label();
     }
     private void seek(float t) { playing = false; time = Math.max(0, Math.min(length(), t)); show(); }
 
     private void showEditor(Anim from, int index) {
         draft = from; at = index; // list is read afresh after leaving, so changing this one in place is safe
-        time = 0; selected = -1; playing = false; host = null;
+        time = 0; selected = -1; playing = false;
         WindowMetrics m = getSystemService(WindowManager.class).getMaximumWindowMetrics();
         int w = m.getBounds().width(), h = m.getBounds().height();
         Panel.capsule.setEmpty(); Panel.camera(m.getWindowInsets());
@@ -164,8 +159,7 @@ public class AnimActivity extends Activity {
         r.setPadding(dp(8), dp(4), dp(8), dp(4));
         FrameLayout area = new FrameLayout(this);
         phone = new FrameLayout(this);
-        phone.addView(screen(m), new FrameLayout.LayoutParams(w, h));
-        phone.setBackground(new BitmapDrawable(getResources(), sample)); // what is behind is there before the panel is
+        phone.setBackground(round(0xFF15161A, 32)); // plain: only the movement is looked at here
         stage = new Stage(this, m);
         phone.addView(stage, new FrameLayout.LayoutParams(w, h));
         phone.setPivotX(0); phone.setPivotY(0);
@@ -233,37 +227,12 @@ public class AnimActivity extends Activity {
     }
     private String speedName() { return rate == 1 ? "1\u00d7" : rate == 0.5f ? "\u00bd\u00d7" : "\u00bc\u00d7"; }
     private FrameLayout phone;
-    private Bitmap sample;
     private EditText name;
-
-    /** The real panel, at the real size, with its real glass over a sample screen. */
-    private Host screen(WindowMetrics m) {
-        int w = m.getBounds().width(), h = m.getBounds().height();
-        if (sys != null) sys.release();
-        sys = new Sys(getApplicationContext());
-        host = new Host(this, sys, true);
-        host.demo = true; host.frozen = true; host.lazy = false;
-        host.notifs.demo();
-        // half size: it is only ever seen blurred, or as the backdrop
-        sample = Preview.sample(scene, w / 2, h / 2, w / 988f);
-        host.setShot(Glass.shot(this, sample), m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top);
-        // once, when it first gets its size; doing this on every layout made the screen redo itself without end
-        host.addOnLayoutChangeListener((v, a, b, c, d2, e, f, g, i) -> { if (c - a != g - e || d2 - b != i - f) v.post(this::show); });
-        return host;
-    }
-    private void newScreen() {
-        scene = (scene + 1) % 3;
-        phone.removeViewAt(0);
-        WindowMetrics m = getSystemService(WindowManager.class).getMaximumWindowMetrics();
-        phone.addView(screen(m), 0, new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
-        phone.setBackground(new BitmapDrawable(getResources(), sample));
-    }
 
     private View options() {
         LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
         col.addView(name);
         col.addView(cycle(() -> asCards ? "Preview: notifications" : "Preview: controls", () -> asCards = !asCards), space(4));
-        col.addView(button("Change what is behind the glass", false, v -> { newScreen(); }), space(8));
         how = button("Easing: " + Anim.EASES[draft.ease], false, null);
         col.addView(how, space(8));
         LinearLayout timing = new LinearLayout(this); timing.setOrientation(LinearLayout.VERTICAL);
@@ -424,19 +393,27 @@ public class AnimActivity extends Activity {
         return b;
     }
 
-    /** Lies over the whole screen: the camera cutout where it really is, the path, and the finger drawing a new one. */
+    /**
+     * The whole screen, shrunk: plain shapes where the controls or cards will be, the camera cutout where it
+     * really is, the path, and the finger drawing a new one. No glass, so it is light enough to run smoothly.
+     */
     private final class Stage extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path line = new Path(), cutout = new Path();
         private final RectF hole = new RectF();
         private final List<float[]> drawn = new ArrayList<>();
-        private final float[] ref = new float[3];
+        private final float[] ref = new float[3], pose = new float[5];
+        private final Spring[] go = new Spring[20], grow = new Spring[20];
+        private float sprungTo;
+        private final int top;
         private boolean drawing;
         /** Sizes on screen, undone for the shrunk phone. */
         private float px(float v) { return dp(v) / scale; }
 
         Stage(Context c, WindowMetrics m) {
             super(c);
+            for (int i = 0; i < go.length; i++) { go[i] = new Spring(0, 1, 1); grow[i] = new Spring(0, 1, 1); }
+            top = m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top;
             DisplayCutout d = m.getWindowInsets().getDisplayCutout();
             if (d != null) {
                 Path exact = Build.VERSION.SDK_INT >= 31 ? d.getCutoutPath() : null;
@@ -448,23 +425,60 @@ public class AnimActivity extends Activity {
         /** Where paths are measured from, and the pixels in one of their units. */
         private void reference() {
             if (asCards) { ref[0] = getWidth() / 2f; ref[1] = getHeight() / 2f; ref[2] = getWidth() / 494f; }
-            else host.controls.reference(ref);
+            else ControlPanel.reference(getContext(), getWidth(), getHeight(), top, ref);
         }
         @Override protected void onDraw(Canvas c) {
             reference();
+            tiles(c);
             p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
-            if (!playing) {
-                line.rewind();
-                if (drawing) for (int i = 0; i < drawn.size(); i++) { float[] q = drawn.get(i); if (i == 0) line.moveTo(q[0], q[1]); else line.lineTo(q[0], q[1]); }
-                else for (int i = 0; i < draft.path.length; i += 2) {
-                    float x = ref[0] + draft.path[i] * ref[2], y = ref[1] + draft.path[i + 1] * ref[2];
-                    if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
-                }
-                p.setStrokeWidth(px(3)); p.setColor(0xFF0A84FF); c.drawPath(line, p);
-                p.setStrokeWidth(px(2)); p.setColor(0xFFFFFFFF); c.drawCircle(ref[0], ref[1], px(10), p);
-                if (!drawing) { p.setStyle(Paint.Style.FILL); p.setColor(0xFF0A84FF); c.drawCircle(ref[0] + draft.path[0] * ref[2], ref[1] + draft.path[1] * ref[2], px(8), p); }
+            line.rewind();
+            if (drawing) for (int i = 0; i < drawn.size(); i++) { float[] q = drawn.get(i); if (i == 0) line.moveTo(q[0], q[1]); else line.lineTo(q[0], q[1]); }
+            else for (int i = 0; i < draft.path.length; i += 2) {
+                float x = ref[0] + draft.path[i] * ref[2], y = ref[1] + draft.path[i + 1] * ref[2];
+                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
             }
+            p.setStrokeWidth(px(3)); p.setColor(0xFF0A84FF); c.drawPath(line, p);
+            p.setStrokeWidth(px(2)); p.setColor(0xFFFFFFFF); c.drawCircle(ref[0], ref[1], px(10), p);
+            if (!drawing) { p.setStyle(Paint.Style.FILL); p.setColor(0xFF0A84FF); c.drawCircle(ref[0] + draft.path[0] * ref[2], ref[1] + draft.path[1] * ref[2], px(8), p); }
             p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000); c.drawPath(cutout, p);
+        }
+        /** Four cards or a grid of twenty controls, as they are at this moment of the animation. */
+        private void tiles(Canvas c) {
+            // in the panel's own units: where its corner is on screen, and the point things are turned and gathered about
+            float k = ref[2], ox = asCards ? 0 : ref[0] - 242 * k, oy = asCards ? 0 : ref[1] - 446.8f * k;
+            float midX = asCards ? 247 : 242, midY = asCards ? getHeight() / k / 2 : 446.8f;
+            float speed = Prefs.speed(getContext()), bounce = Prefs.damping(getContext());
+            boolean timed = draft.ease != Anim.SPRING;
+            int count = asCards ? 4 : 20;
+            if (!timed) { // springs can't be jumped to: they are run on from where they are, or again from the start
+                if (time <= 0 || time < sprungTo) { sprungTo = 0; for (int i = 0; i < count; i++) { go[i].snap(0); grow[i].snap(0); } }
+                for (; sprungTo + 1 / 120f <= time; sprungTo += 1 / 120f) for (int i = 0; i < count; i++) {
+                    float far = far(i);
+                    go[i].tune(Math.max(60, 330 - 9 * far) * speed, 0.35f + 0.65f * bounce);
+                    grow[i].tune(Math.max(50, 270 - 7 * far) * speed, 0.22f + 0.65f * bounce);
+                    go[i].target = grow[i].target = sprungTo * 1000 >= 15 * far / speed ? 1 : 0;
+                    go[i].step(1 / 120f); grow[i].step(1 / 120f);
+                }
+            }
+            p.setStyle(Paint.Style.FILL);
+            for (int i = 0; i < count; i++) {
+                float q = timed ? draft.at(time, far(i)) : go[i].x, big = timed ? q : grow[i].x;
+                float hx = asCards ? 247 : 61.5f + i % 4 * 120.4f, hy = asCards ? midY - 165 + i * 110 : 133.5f + i / 4 * 120.6f;
+                if (drawing) { pose[0] = pose[1] = pose[3] = 0; pose[2] = 1; pose[4] = 0.25f; }
+                else draft.pose(q, big, hx, hy, midX, midY, pose);
+                float x = ox + (hx + pose[0]) * k, y = oy + (hy + pose[1]) * k;
+                float halfW = (asCards ? 440 : 97) / 2f * pose[2] * k, halfH = 97 / 2f * pose[2] * k, corner = halfH * 0.7f;
+                c.save(); c.rotate(pose[3], x, y);
+                p.setColor(0xFF8E9399); p.setAlpha((int) (200 * Math.max(0, Math.min(1, pose[4]))));
+                c.drawRoundRect(x - halfW, y - halfH, x + halfW, y + halfH, corner, corner, p);
+                c.restore();
+            }
+            p.setAlpha(255);
+        }
+        /** How late this one starts, from where it sits. */
+        private float far(int i) {
+            int row = asCards ? i : i / 4, col = asCards ? 0 : i % 4;
+            return asCards ? draft.delay(i * 1.1f + 1, i, 0, 4, 1) : draft.delay(row * 0.8f + (3 - col) * 0.9f, row, col, 1, 1);
         }
         /** Close to the top edge or the camera means exactly there. */
         private float[] snapped(float x, float y) {
