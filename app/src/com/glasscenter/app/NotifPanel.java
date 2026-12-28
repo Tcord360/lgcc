@@ -29,7 +29,16 @@ final class NotifPanel extends Panel {
         /** Icon, words and buttons, drawn once. The glass under them is worked out live. */
         final RenderNode face = new RenderNode("card"); int sig;
         final RectF r = new RectF(); final List<RectF> buttons = new ArrayList<>();
+        /** Set on the card that stands for a run of notifications from one app. */
+        List<StatusBarNotification> group; boolean open;
     }
+    /** A run longer than this from one app is put together. */
+    static final int RUN = 3;
+    /** The notifications of the groups that were tapped open. */
+    private final Set<String> opened = new HashSet<>();
+    /** Cleared or snoozed with their group. The system takes them one at a time, so they are kept from showing again meanwhile. */
+    private final Set<String> cleared = new HashSet<>();
+    private static String mark(StatusBarNotification s) { return s.getKey() + "@" + s.getPostTime(); }
 
     /** How one thing comes in: where it is on its way, and its size, which settles a touch later. Same feel as the buttons. */
     static final class Arrival {
@@ -226,41 +235,70 @@ final class NotifPanel extends Panel {
 
     /** Names and icons of apps, kept between openings. */
     private static final Map<String, Object[]> APPS = new HashMap<>();
-    void load(List<StatusBarNotification> l) {
+    /** The app's name and icon, or nulls if the phone won't say. */
+    private Object[] app(String pkg) {
+        Object[] known = APPS.get(pkg);
+        if (known != null) return known;
+        try {
+            PackageManager pm = getContext().getPackageManager();
+            String name = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            Drawable d = pm.getApplicationIcon(pkg);
+            Bitmap b = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, 144, 144); d.draw(new Canvas(b)); b.setHasMipMap(true);
+            known = new Object[]{name, b};
+            APPS.put(pkg, known);
+            return known;
+        } catch (Exception e) { return new Object[]{pkg, null}; }
+    }
+
+    void load(List<StatusBarNotification> all) {
         Map<String, Card> old = new HashMap<>();
         for (Card c : cards) old.put(c.key, c);
         List<Card> next = new ArrayList<>();
-        PackageManager pm = getContext().getPackageManager();
-        for (StatusBarNotification s : l) {
-            Card c = old.get(s.getKey());
-            if (c != null && c.gone) { c.again |= c.s != s; continue; }
-            if (c == null) { c = card(); c.key = s.getKey(); }
-            boolean veil = UnlockActivity.veiled(getContext(), s);
-            if (c.s != s || c.veiled != veil) {
-                c.veiled = veil;
-                Notification n = s.getNotification();
-                c.s = s; c.when = s.getPostTime(); c.fixed = !s.isClearable(); c.shortL = c.longL = null;
-                try {
-                    Object[] known = APPS.get(s.getPackageName());
-                    if (known == null) {
-                        c.app = pm.getApplicationLabel(pm.getApplicationInfo(s.getPackageName(), 0)).toString();
-                        Drawable d = pm.getApplicationIcon(s.getPackageName());
-                        Bitmap b = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888);
-                        d.setBounds(0, 0, 144, 144); d.draw(new Canvas(b)); b.setHasMipMap(true);
-                        known = new Object[]{c.app, b};
-                        APPS.put(s.getPackageName(), known);
-                    }
-                    c.app = (String) known[0]; c.icon = (Bitmap) known[1];
-                } catch (Exception e) { if (c.app == null) c.app = s.getPackageName(); }
-                c.title = str(n.extras.getCharSequence(Notification.EXTRA_TITLE));
-                CharSequence big = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
-                c.body = str(big != null ? big : n.extras.getCharSequence(Notification.EXTRA_TEXT));
-                c.actions.clear();
-                if (veil) { c.title = "Content hidden"; c.body = ""; }
-                else if (n.actions != null) for (Notification.Action a : n.actions)
-                    if (a.title != null && a.actionIntent != null && c.actions.size() < 3) c.actions.add(a);
+        List<StatusBarNotification> l = new ArrayList<>();
+        for (StatusBarNotification s : all) if (!cleared.contains(mark(s))) l.add(s);
+        Map<String, Integer> groups = new HashMap<>();
+        for (int from = 0, to; from < l.size(); from = to) {
+            String pkg = l.get(from).getPackageName();
+            for (to = from + 1; to < l.size() && l.get(to).getPackageName().equals(pkg); ) to++;
+            List<StatusBarNotification> run = l.subList(from, to);
+            if (run.size() > RUN) {
+                String key = "group:" + pkg + ":" + groups.merge(pkg, 1, Integer::sum);
+                boolean open = false;
+                for (StatusBarNotification s : run) open |= opened.contains(s.getKey());
+                if (open) for (StatusBarNotification s : run) opened.add(s.getKey()); // new ones join an open group
+                Card g = old.get(key);
+                if (g == null) { g = card(); g.key = key; }
+                if (!g.gone) {
+                    Object[] known = app(pkg);
+                    g.group = new ArrayList<>(run); g.open = open; g.when = run.get(0).getPostTime();
+                    g.app = known[0] + (open ? " \u00b7 tap to close" : ""); g.icon = (Bitmap) known[1];
+                    g.title = run.size() + " notifications"; g.body = ""; g.shortL = g.longL = null;
+                    next.add(g);
+                } else g.again = true; // still on its way out: made again once it has gone
+                if (!open) continue;
             }
-            next.add(c);
+            for (StatusBarNotification s : run) {
+                Card c = old.get(s.getKey());
+                if (c != null && c.gone) { c.again |= c.s != s; continue; }
+                if (c == null) { c = card(); c.key = s.getKey(); }
+                boolean veil = UnlockActivity.veiled(getContext(), s);
+                if (c.s != s || c.veiled != veil) {
+                    c.veiled = veil;
+                    Notification n = s.getNotification();
+                    c.s = s; c.when = s.getPostTime(); c.fixed = !s.isClearable(); c.shortL = c.longL = null;
+                    Object[] known = app(s.getPackageName());
+                    c.app = (String) known[0]; c.icon = (Bitmap) known[1];
+                    c.title = str(n.extras.getCharSequence(Notification.EXTRA_TITLE));
+                    CharSequence big = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+                    c.body = str(big != null ? big : n.extras.getCharSequence(Notification.EXTRA_TEXT));
+                    c.actions.clear();
+                    if (veil) { c.title = "Content hidden"; c.body = ""; }
+                    else if (n.actions != null) for (Notification.Action a : n.actions)
+                        if (a.title != null && a.actionIntent != null && c.actions.size() < 3) c.actions.add(a);
+                }
+                next.add(c);
+            }
         }
         // a card that just left the list still finishes its way out; one its app took back fades where it is
         for (int i = 0; i < cards.size(); i++) {
@@ -496,7 +534,9 @@ final class NotifPanel extends Panel {
             longDone = true; host.controls.setEdit(true);
             return;
         }
-        longDone = true; hit.expanded = !hit.expanded; hit.x.v += 60 * u;
+        longDone = true;
+        if (hit.group != null) toggle(hit); else hit.expanded = !hit.expanded;
+        hit.x.v += 60 * u;
         buzz(HapticFeedbackConstants.LONG_PRESS);
         kick();
     }
@@ -565,7 +605,26 @@ final class NotifPanel extends Panel {
         }
         return true;
     }
+    private void toggle(Card g) {
+        for (StatusBarNotification s : g.group) if (g.open) opened.remove(s.getKey()); else opened.add(s.getKey());
+        if (!host.demo) load(NotifService.list());
+        kick();
+    }
+    /** A swipe on a group does to all of it what it does to one. Opening or expanding it shows what is inside. */
+    private void swipedGroup(Card g, int act, int dir) {
+        if (act == 2 || act == 3) { toggle(g); return; }
+        leave(g, dir);
+        for (StatusBarNotification s : g.group) {
+            cleared.add(mark(s));
+            if (act == 5 && s.getNotification().actions != null) for (Notification.Action a : s.getNotification().actions)
+                if (a.getSemanticAction() == Notification.Action.SEMANTIC_ACTION_MARK_AS_READ) try { a.actionIntent.send(); } catch (Exception ignored) { }
+            if (act == 4) NotifService.snooze(s.getKey());
+            else if (!s.isClearable()) NotifService.hide(getContext(), s);
+            else NotifService.dismiss(s.getKey());
+        }
+    }
     private void swiped(Card c, int act, int dir) {
+        if (c.group != null) { swipedGroup(c, act, dir); return; }
         switch (act) {
             case 1: remove(c, dir); break;
             case 2: openCard(c); break;
@@ -591,6 +650,7 @@ final class NotifPanel extends Panel {
         c.x.v = dir * Math.max(500 * u, Math.min(2600 * u, Math.abs(c.x.v)));
     }
     private void remove(Card c, int dir) {
+        if (c.group != null) { swipedGroup(c, 1, dir); return; }
         leave(c, dir);
         if (c.s == null) return;
         if (c.fixed) NotifService.hide(getContext(), c.s); else NotifService.dismiss(c.key);
@@ -605,6 +665,7 @@ final class NotifPanel extends Panel {
         }
         if (hit == null) { hide(); return; }
         tick();
+        if (hit.group != null) { toggle(hit); return; }
         for (int i = 0; i < hit.buttons.size(); i++) if (onButton(hit, hit.buttons.get(i), x, y)) {
             Notification.Action a = hit.actions.get(i);
             // a reply needs a keyboard, so those open the app instead
