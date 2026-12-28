@@ -108,6 +108,9 @@ public class MainActivity extends Activity {
         line("Edit layout", "Move, resize and remove controls, and arrange pages", null).setOnClickListener(v -> {
             if (CoreService.self != null) CoreService.self.openEditor(); else needsSetup();
         });
+        animations();
+        line("Move or remove the clock", "The clock on the notification screen: hold an empty spot there. A clock for the controls waits in Edit layout", null)
+            .setOnClickListener(v -> { if (CoreService.self != null) CoreService.self.open(false); else needsSetup(); });
         startGroup("Shape");
         slider("Size", "cscale", 60, 100); slider("Roundness", "round", 0, 100); slider("Icon size", "icons", 70, 130);
         startGroup("Style");
@@ -115,6 +118,11 @@ public class MainActivity extends Activity {
         toggle("Carrier and battery", null, "status");
         toggle("Page indicator", "Small dots at the bottom. Swiping works without them too", "pill");
         startGroup(null); open("Try it", true); reset("cscale", "round", "icons", "iconstyle", "status", "pill");
+    }
+    private void animations() {
+        Anim a = Anim.current(this);
+        line("Appearance animation", "How the controls come in. Make your own by hand", a == null ? "Default" : a.name)
+            .setOnClickListener(v -> startActivity(new Intent(this, AnimActivity.class)));
     }
     private void alerts() {
         startGroup("Clock");
@@ -247,6 +255,7 @@ public class MainActivity extends Activity {
         LinearLayout m = line(more ? "Show less" : "More options", null, null);
         m.setOnClickListener(v -> { more = !more; build(true); });
         startGroup("Motion");
+        animations();
         slider("Bounce", "bounce", 0, 100); slider("Speed", "speed", 0, 100); slider("Ripple", "ripple", 0, 100); slider("Stretch", "stretch", 0, 100);
         toggle("Parallax", "The background and glass shift as you tilt the phone", "parallax");
         if (Tilt.on(this)) slider("Parallax strength", "parallaxamt", 10, 100);

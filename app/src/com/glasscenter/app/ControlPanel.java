@@ -12,7 +12,7 @@ import java.util.List;
 
 /** The control center: a four-column grid that can be rearranged. Units are 494 to the screen width. */
 final class ControlPanel extends Panel {
-    static final int MEDIA = 100, BRIGHT = 101, VOLUME = 102, ROWS = 8;
+    static final int MEDIA = 100, BRIGHT = 101, VOLUME = 102, CLOCK = 103, ROWS = 8;
     private static final float PITCH = 120.6f, CELL = 97, TOP = 85;
     /** Order of the tiles; "w" marks a wide one. Anything missing waits in the edit tray. */
     static final String PAGE2 = "31w,41w,26,25,28,29,30,27,32,33,34,35,36,37,38,39,23,22,24,40";
@@ -22,7 +22,7 @@ final class ControlPanel extends Panel {
     static final int MAX_PAGES = 6;
 
     private static final int[][] TILE_SIZES = {{1, 1}, {2, 1}, {1, 2}, {2, 2}, {4, 1}}, SLIDER_SIZES = {{1, 2}, {1, 3}, {2, 2}, {1, 4}},
-        MEDIA_SIZES = {{2, 2}, {3, 2}, {4, 2}};
+        MEDIA_SIZES = {{2, 2}, {3, 2}, {4, 2}}, CLOCK_SIZES = {{2, 1}, {4, 1}, {2, 2}, {4, 2}};
     private static float across(int cells) { return CELL + (cells - 1) * 120.4f; }
     private static float down(int cells) { return CELL + (cells - 1) * PITCH; }
 
@@ -47,7 +47,7 @@ final class ControlPanel extends Panel {
         int rows() { return ch; }
         boolean wide() { return cw > 1; }
         /** Sizes it can take, in cells: across, down. The first is its normal size. */
-        int[][] sizes() { return id == MEDIA ? MEDIA_SIZES : slider() ? SLIDER_SIZES : TILE_SIZES; }
+        int[][] sizes() { return id == CLOCK ? CLOCK_SIZES : id == MEDIA ? MEDIA_SIZES : slider() ? SLIDER_SIZES : TILE_SIZES; }
         void size(int[] c) { cw = c[0]; ch = c[1]; }
         String code() {
             int[] n = sizes()[0];
@@ -81,7 +81,10 @@ final class ControlPanel extends Panel {
     private final Paint flat = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private float ripple = 1;
     private float round, icons; private int style; private boolean status;
-    private final RectF t = new RectF(), done = new RectF(), reset = new RectF();
+    private final RectF t = new RectF(), done = new RectF(), reset = new RectF(), app = new RectF();
+    /** The appearance made by hand that is in use, or null for the built-in one. */
+    private Anim anim;
+    private final float[] pose = new float[5];
 
     ControlPanel(Context c, Sys sys) { this(c, sys, false); }
     /** quiet: only for changing the layout, it is never shown and reads nothing. */
@@ -93,6 +96,7 @@ final class ControlPanel extends Panel {
         add(Sys.DATA, R.drawable.ic_cell_tower, 0xFF30D158, "Mobile data", true);
         add(Sys.HOTSPOT, R.drawable.ic_link, 0xFF30D158, "Hotspot", true);
         add(MEDIA, R.drawable.ic_music_note, WHITE, "Music", false);
+        add(CLOCK, R.drawable.ic_alarm, WHITE, "Clock", false); // waits in the edit tray until it is added
         add(BRIGHT, R.drawable.ic_light_mode, WHITE, "Brightness", false);
         add(VOLUME, R.drawable.ic_volume_up, WHITE, "Volume", false);
         add(Sys.RINGER, R.drawable.ic_notifications, WHITE, "Ringer", true);
@@ -310,6 +314,7 @@ final class ControlPanel extends Panel {
         Context q = getContext();
         round = Prefs.get(q, "round"); ripple = Prefs.get(q, "ripple") * 2; icons = Prefs.get(q, "icons"); style = Prefs.raw(q, "iconstyle"); status = Prefs.raw(q, "status") == 1; give = Prefs.give(q);
         version++;
+        anim = Anim.current(q);
         x0 = (w - 484 * u) / 2; // the grid itself is 13..471
         y0 = Math.max(0, Math.min(h - 1130 * u, top - 58 * u));
     }
@@ -470,7 +475,7 @@ final class ControlPanel extends Panel {
         if (!host.dragging && !host.closing && since < 0.9f) more = true;
         float o = host.open.x;
         for (Tile t : grid) {
-            float d = far(t) * ripple, late = Math.min(0.35f, 0.028f * d);
+            float d = anim != null ? anim.delay(far(t), t.row, t.col, t.cw, t.ch) : far(t) * ripple, late = Math.min(0.35f, 0.028f * d);
             // under the finger every button follows it, the far ones a little behind; pulled too far, the rows spread
             float to = host.closing ? o : !host.dragging ? 1 : o < 1 ? Math.max(0, (o - late) / (1 - late)) : 1 + (o - 1) * (0.6f + 0.12f * t.row);
             if (since < 0.015f * d / speed) to = Math.min(to, t.held); else t.held = to;
@@ -519,6 +524,7 @@ final class ControlPanel extends Panel {
         int sig = java.util.Objects.hash(t.on, t.off, t.liveIcon, t.sub, Math.round(t.pop.x * 100), Math.round(t.w.x * 4), Math.round(t.h.x * 4), Math.round(t.stretch.x * 200),
             t == sizing, version, t.ch > 1 ? Math.round(e * 12) : 0,
             t.id == BRIGHT ? Math.round(bright * 600) : t.id == VOLUME ? Math.round(vol * 600) : 0,
+            t.id == CLOCK ? (int) (System.currentTimeMillis() / 60000) : 0,
             t.id == MEDIA ? java.util.Objects.hash(title, artist, playing, art, media != null) : 0);
         boolean draw = sig != t.sig || !t.face.hasDisplayList() || (moved && rest);
         float pad = 34 * u;
@@ -562,6 +568,15 @@ final class ControlPanel extends Panel {
         float py = my - (my * 0.09f + 34 * u) * away + t.ny.x * u + (t == anchor ? 0 : apart(my));
         float g = (t.press.x - 1) * Math.min(w, h) / Math.max(w, h);
         float z = (t.size.x < 1 ? 0.76f + 0.24f * Math.max(0, t.size.x) : 1 + (t.size.x - 1) * 0.5f) * (1 + g), show = clamp(q * 1.7f - 0.12f) * (host.closing ? a : 1);
+        float spin = 0;
+        if (anim != null) {
+            // a hand-made appearance takes over the way in and out; everything else stays
+            anim.pose(q, t.size.x, t.x.x + t.w.x / 2, t.y.x + t.h.x / 2, 242, TOP + 3 * PITCH, pose);
+            px = mx + pose[0] * u * s + (t == drag ? 0 : host.offset(t.page) * (1 + 0.02f * t.row)) + t.nx.x * u;
+            py = my + pose[1] * u * s + t.ny.x * u + (t == anchor ? 0 : apart(my));
+            z = pose[2] * (1 + g); spin = pose[3];
+            show = pose[4] * (host.closing ? a : 1);
+        }
         px += host.leanX(); py += host.leanY();
         float st = t.stretch.x * 34 * u * z;
         // like jelly: the near side follows the finger, the far side stays behind, and it gets thinner across
@@ -572,7 +587,7 @@ final class ControlPanel extends Panel {
         if (st > 0) t.r.top -= st; else t.r.bottom -= st;
         t.r.inset(Math.abs(st) * 0.12f, 0);
         if (t.r.right < -pad || t.r.left > getWidth() + pad || show <= 0.004f) return;
-        float turn = e > 0 && t != drag && t != sizing ? (float) Math.sin(time * 15 + t.id * 1.7f) * 1.1f * e : 0;
+        float turn = spin + (e > 0 && t != drag && t != sizing ? (float) Math.sin(time * 15 + t.id * 1.7f) * 1.1f * e : 0);
         // the glass is worked out again every frame for the exact spot it is at, so it bends whatever passes behind it
         c.save();
         if (turn != 0) c.rotate(turn, px, py);
@@ -626,7 +641,10 @@ final class ControlPanel extends Panel {
         boolean msg = note != null && SystemClock.uptimeMillis() < noteUntil;
         float ty = trayTop(k);
         center(c, msg ? note : "Drag to move, pull the corner to resize", w / 2, ty - 16 * k, 17 * k, w - 40 * k, 0xCCFFFFFF, a, false);
-        search.set(13 * k, ty + 134 * k, w - 13 * k, ty + 184 * k);
+        search.set(13 * k, ty + 134 * k, w - 73 * k, ty + 184 * k);
+        app.set(w - 63 * k, ty + 134 * k, w - 13 * k, ty + 184 * k); // to the app
+        glass.shape(c, app, 25 * k, WHITE, 0.10f, a);
+        icon(c, R.drawable.ic_settings, app.centerX(), app.centerY(), 27 * k, 0xE6FFFFFF, a);
         glass.shape(c, search, 25 * k, WHITE, 0.10f, a);
         icon(c, R.drawable.ic_search, search.left + 29 * k, search.centerY(), 25 * k, 0xCCFFFFFF, a);
         label(c, "Search controls and apps", search.left + 52 * k, search.centerY() + 6 * k, 17.5f * k, search.width() - 70 * k, 0xCCFFFFFF, a, false);
@@ -722,6 +740,7 @@ final class ControlPanel extends Panel {
         float rad = corner(t, k);
         boolean solid = solid(t);
         if (t.id == MEDIA) { mediaTile(c, r, a, k); return; }
+        if (t.id == CLOCK) { clockTile(c, t, a, k); return; }
         if (t.slider()) {
             float v = t.id == BRIGHT ? bright : vol, yy = r.bottom - r.height() * v;
             if (!apart) level(c, t, rad, a);
@@ -768,6 +787,25 @@ final class ControlPanel extends Panel {
         text.setTypeface(medium); text.setTextSize(size);
         float w = text.measureText(s);
         return w <= max ? size : size * Math.max(0.72f, max / w * 0.985f);
+    }
+
+    private void clockTile(Canvas c, Tile t, float a, float k) {
+        RectF r = t.r;
+        java.util.Date now = new java.util.Date();
+        int hours = Prefs.raw(getContext(), "clockhours");
+        boolean full = hours == 2 || (hours == 0 && android.text.format.DateFormat.is24HourFormat(getContext()));
+        String time = android.text.format.DateFormat.format(full ? "HH:mm" : "h:mm", now).toString();
+        boolean date = t.ch > 1 || t.cw > 2;
+        text.setTypeface(Clock.face(getContext())); text.setTextAlign(Paint.Align.CENTER); text.setColor(WHITE); text.setAlpha((int) (255 * a));
+        float size = r.height() * (date ? 0.46f : 0.52f);
+        text.setTextSize(size);
+        float wide = text.measureText(time), room = r.width() - 26 * k;
+        if (wide > room) text.setTextSize(size *= room / wide);
+        float digit = -text.ascent() * 0.78f, under = date ? 24 * k : 0, base = r.centerY() + (digit - under) / 2;
+        c.drawText(time, r.centerX(), base, text);
+        text.setTextAlign(Paint.Align.LEFT);
+        if (date) center(c, android.text.format.DateFormat.format(android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "EEEdMMM"), now),
+            r.centerX(), base + 26 * k, 17 * k, r.width() - 16 * k, 0xCCFFFFFF, a, false);
     }
 
     private void mediaTile(Canvas c, RectF r, float a, float k) {
@@ -917,6 +955,8 @@ final class ControlPanel extends Panel {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = lastX = x; downY = y; moved = false; eaten = false;
+                onApp = app.contains(x, y);
+                if (onApp) return true;
                 if (search.contains(x, y)) { onSearch = true; return true; }
                 onSearch = false; trayDrag = y > trayTop(k) && y < search.top; trayT = e.getEventTime();
                 if (trayDrag) { eaten = Math.abs(trayV) > 60 * k; trayV = 0; } // a touch stops the glide without adding anything
@@ -931,6 +971,7 @@ final class ControlPanel extends Panel {
                 kick();
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (onApp) { if (!app.contains(x, y)) onApp = false; moved = true; return true; }
                 if (onSearch) { if (!search.contains(x, y)) onSearch = false; moved = true; return true; }
                 if (!moved && Math.hypot(x - downX, y - downY) > slop) { moved = true; if (trayDrag) lastX = x; } // no jump when it lets go
                 if (trayDrag) {
@@ -948,6 +989,7 @@ final class ControlPanel extends Panel {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(longPress);
+                if (onApp) { onApp = false; if (e.getActionMasked() == MotionEvent.ACTION_UP) { tick(); openApp(); } return true; }
                 if (onSearch) { onSearch = false; if (e.getActionMasked() == MotionEvent.ACTION_UP) { tick(); openSearch(); } return true; }
                 boolean tap = !moved && !eaten && e.getActionMasked() == MotionEvent.ACTION_UP;
                 Tile d = drag; drag = null; edgeAt = 0;
@@ -990,7 +1032,12 @@ final class ControlPanel extends Panel {
         if (pack(false)) { movedAt = now; buzz(HapticFeedbackConstants.CLOCK_TICK); }
         else { grid.remove(drag); grid.add(from, drag); pack(false); }
     }
-    private long edgeAt; private float dragY; private boolean onSearch;
+    private long edgeAt; private float dragY; private boolean onSearch, onApp;
+    private void openApp() {
+        setEdit(false);
+        sys.start(new android.content.Intent(getContext(), MainActivity.class));
+        hide();
+    }
     void carry(int dir) {
         int from = drag.page, to = from + dir;
         if (to < 0 || to >= pages()) return;
@@ -1036,6 +1083,7 @@ final class ControlPanel extends Panel {
         tick();
         if (t.slider()) return;
         if (t.id == MEDIA) { mediaTap(t, x, y); return; }
+        if (t.id == CLOCK) { if (!sys.tap(Sys.ALARM)) hide(); return; }
         if (t.id >= Ext.BASE) { tapOther(t); return; }
         // on a wide tile the text opens the full settings screen, the icon switches
         if (t.wide() && (t.id == Sys.WIFI || t.id == Sys.BT) && (t.ch > 1 ? y > t.r.centerY() : x > t.r.left + 92 * u)) { sys.screen(t.id); hide(); return; }
