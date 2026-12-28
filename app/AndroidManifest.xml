@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.glasscenter.app"
-    android:versionCode="19" android:versionName="2.8">
+    android:versionCode="24" android:versionName="2.13">
     <!-- targetSdk 28 on purpose: newer targets are not allowed to switch Wi-Fi / Bluetooth directly. -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28"/>
     <!-- Only for updates from GitHub (Updater.java). -->
@@ -32,6 +32,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".AnimActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="stateHidden|adjustPan"/>
         <activity android:name=".AdbActivity" android:exported="false" android:screenOrientation="portrait"/>
         <activity android:name=".UnlockActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <activity android:name=".AddActivity" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:windowSoftInputMode="stateUnspecified|adjustResize"/>

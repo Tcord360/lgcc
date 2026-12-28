@@ -108,6 +108,9 @@ public class MainActivity extends Activity {
         line("Edit layout", "Move, resize and remove controls, and arrange pages", null).setOnClickListener(v -> {
             if (CoreService.self != null) CoreService.self.openEditor(); else needsSetup();
         });
+        animations();
+        line("Move or remove the clock", "The clock on the notification screen: hold an empty spot there. A clock for the controls waits in Edit layout", null)
+            .setOnClickListener(v -> { if (CoreService.self != null) CoreService.self.open(false); else needsSetup(); });
         startGroup("Shape");
         slider("Size", "cscale", 60, 100); slider("Roundness", "round", 0, 100); slider("Icon size", "icons", 70, 130);
         startGroup("Style");
@@ -116,12 +119,18 @@ public class MainActivity extends Activity {
         toggle("Page indicator", "Small dots at the bottom. Swiping works without them too", "pill");
         startGroup(null); open("Try it", true); reset("cscale", "round", "icons", "iconstyle", "status", "pill");
     }
+    private void animations() {
+        line("Animations", "Opening and closing, for controls and notifications. Make your own by hand", null)
+            .setOnClickListener(v -> startActivity(new Intent(this, AnimActivity.class)));
+    }
     private void alerts() {
         startGroup("Clock");
         choice("Font", "clockstyle", Clock.STYLES); choice("Fill", "clockfill", "Solid", "Glass");
         choice("Position", "clockalign", "Left", "Center", "Right"); choice("Layout", "clockstack", "One line", "Stacked");
         choice("Hours", "clockhours", "Phone setting", "12 hour", "24 hour");
         slider("Size", "clocksize", 0, 160); slider("Opacity", "clockalpha", 0, 100); toggle("Date", null, "clockdate");
+        startGroup(null);
+        animations();
         startGroup("Swiping");
         choice("Left to right", "swiperight", NotifPanel.SWIPES); choice("Right to left", "swipeleft", NotifPanel.SWIPES);
         startGroup("Cards");
@@ -166,6 +175,10 @@ public class MainActivity extends Activity {
 
     private void setup() {
         TextView h = text("Glass Center", 28, ui.text, false); h.setPadding(dp(8), dp(28), 0, dp(20)); col.addView(h);
+        startGroup("Updates");
+        line(Updater.found != null ? "Update to " + Updater.found.name : "Check for updates",
+            Updater.status != null ? Updater.status : "Version " + Updater.version(this) + " \u00b7 your settings and layout are kept", null)
+            .setOnClickListener(v -> Updater.update(this));
         if (crash != null) {
             startGroup(null);
             line("Glass Center crashed", "Tap to copy the report, then paste it in the chat. It stays on this phone until you do.", null).setOnClickListener(v -> {
@@ -208,10 +221,6 @@ public class MainActivity extends Activity {
         boolean adb = Helper.allowed(this) && Link.ready();
         line("ADB extras", "Hotspot, mobile data, airplane mode, power saving, screen recorder and more", adb ? "On" : Helper.allowed(this) ? "Not running" : "Needs ADB")
             .setOnClickListener(v -> startActivity(new Intent(this, AdbActivity.class)));
-        startGroup("Updates");
-        line(Updater.found != null ? "Update to " + Updater.found.name : "Check for updates",
-            Updater.status != null ? Updater.status : "Version " + Updater.version(this) + " \u00b7 your settings and layout are kept", null)
-            .setOnClickListener(v -> Updater.update(this));
     }
 
     private void look() {
@@ -247,6 +256,7 @@ public class MainActivity extends Activity {
         LinearLayout m = line(more ? "Show less" : "More options", null, null);
         m.setOnClickListener(v -> { more = !more; build(true); });
         startGroup("Motion");
+        animations();
         slider("Bounce", "bounce", 0, 100); slider("Speed", "speed", 0, 100); slider("Ripple", "ripple", 0, 100); slider("Stretch", "stretch", 0, 100);
         toggle("Parallax", "The background and glass shift as you tilt the phone", "parallax");
         if (Tilt.on(this)) slider("Parallax strength", "parallaxamt", 10, 100);

@@ -17,6 +17,12 @@ final class Clock {
     private int align, hours, w; private float alpha;
     private boolean stack, date, glassy;
 
+    static Typeface face(Context c) {
+        int s = Prefs.raw(c, "clockstyle");
+        return Typeface.create(Typeface.create(FAMILY[s], Typeface.NORMAL), WEIGHT[s], false);
+    }
+    /** How wide the time is, for placing it. */
+    float width(boolean full) { return size == 0 ? 120 * unit : p.measureText(stack ? "00" : full ? "00:00" : "0:00"); }
     /** Reads the settings and returns the height it will take. */
     float setup(Context c, int width) {
         w = width; unit = w / 494f;

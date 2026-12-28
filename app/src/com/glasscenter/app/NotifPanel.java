@@ -41,9 +41,12 @@ final class NotifPanel extends Panel {
     private float since, ripple = 1;
     static int drawn;
     /** Puts everything at the same point of its arrival, without motion. */
-    void flight(float at) { for (Card c : cards) c.in.snap(at); clockIn.snap(at); clearIn.snap(at); since = at < 1 ? 0 : 1; }
+    void flight(float at) { for (Card c : cards) c.in.snap(at); clockIn.snap(at); clearIn.snap(at); since = at < 1 ? 0 : 1; ran(at); }
     private boolean arrive(Arrival a, float place, float dt) {
-        float d = place * ripple, o = host.open.x, late = Math.min(0.35f, 0.028f * d);
+        Anim anim = moving();
+        float d = anim != null ? anim.delay(place, (int) place, 0, 4, 1) : place * ripple, o = host.open.x, at = timed(d);
+        if (!Float.isNaN(at)) { a.go.snap(at); a.size.snap(at); a.held = at; return false; }
+        float late = Math.min(0.35f, 0.028f * d);
         float to = host.closing ? o : !host.dragging ? 1 : o < 1 ? Math.max(0, (o - late) / (1 - late)) : 1 + (o - 1) * (0.6f + 0.14f * place);
         if (since < 0.017f * d / speed) to = Math.min(to, a.held); else a.held = to;
         if (host.closing) { a.go.tune(1100 * speed, 1); a.size.tune(1100 * speed, 1); }
@@ -69,6 +72,74 @@ final class NotifPanel extends Panel {
     private Card hit;
 
     NotifPanel(Context c) { super(c); }
+
+    // ---- the clock's own editor: hold an empty spot, then drag the clock or take it away ----
+    private boolean editing, onClock;
+    private float clockX, clockY, clockH, startX, startY;
+    private boolean shown;
+    private final RectF bHide = new RectF(), bDone = new RectF(), bApp = new RectF();
+    private float clockUnit() { return getWidth() / 494f; }
+    private float clockBase() { return Math.max(below(), 34 * clockUnit()); }
+    private void placeList() {
+        float k = clockUnit();
+        listTop = shown ? clockBase() + clockY * k + clockH + 26 * k : clockBase() + 8 * k;
+    }
+    private void readClock() {
+        Context q = getContext();
+        shown = Prefs.raw(q, "clockshow") == 1; clockX = Prefs.raw(q, "clockx"); clockY = Prefs.raw(q, "clocky");
+        clockH = clock.setup(q, getWidth());
+        placeList();
+    }
+    private void saveClock() {
+        Prefs.of(getContext()).edit().putInt("clockshow", shown ? 1 : 0).putInt("clockx", Math.round(clockX)).putInt("clocky", Math.round(clockY)).apply();
+    }
+    private void edit(boolean on) {
+        editing = on;
+        if (on) { scroll = 0; fling = 0; } else { saveClock(); placeList(); }
+        kick();
+    }
+    private void moveClock(float dx, float dy) {
+        float k = clockUnit(), half = clock.width(true) / k / 2;
+        int align = Prefs.raw(getContext(), "clockalign");
+        float mid = align == 0 ? 26 + half : align == 1 ? 247 : 468 - half;
+        clockX = Math.max(half + 8 - mid, Math.min(486 - half - mid, startX + dx / k));
+        clockY = Math.max(0, Math.min(Math.max(0, getHeight() * 0.45f / k), startY + dy / k));
+        placeList();
+        kick();
+    }
+    private void paintEditor(Canvas c, float a) {
+        float k = clockUnit(), y = getHeight() - 190 * k;
+        center(c, shown ? "Drag the clock where you want it" : "The clock is hidden", getWidth() / 2f, y - 22 * k, 17 * k, getWidth() - 40 * k, 0xE6FFFFFF, a, false);
+        bHide.set(24 * k, y, 204 * k, y + 52 * k); bApp.set(214 * k, y, 324 * k, y + 52 * k); bDone.set(334 * k, y, 470 * k, y + 52 * k);
+        glass.shape(c, bHide, 26 * k, WHITE, 0.14f, a); glass.shape(c, bApp, 26 * k, WHITE, 0.14f, a); glass.shape(c, bDone, 26 * k, WHITE, 0.88f, a);
+        center(c, shown ? "Remove clock" : "Show clock", bHide.centerX(), y + 32 * k, 18 * k, 0, WHITE, a, true);
+        center(c, "App", bApp.centerX(), y + 32 * k, 18 * k, 0, WHITE, a, true);
+        center(c, "Done", bDone.centerX(), y + 32 * k, 18 * k, 0, 0xFF1C1C1E, a, true);
+    }
+    private boolean editTouch(MotionEvent e) {
+        float x = e.getX(), y = e.getY(), k = clockUnit();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = x; downY = y; startX = clockX; startY = clockY; longDone = false;
+                float top = clockBase() + clockY * k;
+                onClock = shown && y > top - 20 * k && y < top + clockH + 20 * k;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (onClock) moveClock(x - downX, y - downY);
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (Math.hypot(x - downX, y - downY) > slop) { saveClock(); return true; }
+                if (bHide.contains(x, y)) { tick(); shown = !shown; placeList(); saveClock(); kick(); }
+                else if (bApp.contains(x, y)) {
+                    tick(); edit(false);
+                    getContext().startActivity(new android.content.Intent(getContext(), MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                    hide();
+                } else if (bDone.contains(x, y) || !onClock) { tick(); edit(false); }
+                return true;
+        }
+        return true;
+    }
+    @Override boolean back() { if (editing) { edit(false); return true; } return false; }
     private Card card() {
         Card k = new Card();
         k.x.tune(300, Math.min(0.95f, bounce + 0.15f)); k.h.tune(260, bounce); k.y.tune(260, bounce);
@@ -76,14 +147,15 @@ final class NotifPanel extends Panel {
     }
 
     @Override float unit(int w, int h) { return w / 494f * Prefs.notifScale(getContext()); }
-    @Override boolean canPage(float x, float y) { return hit == null; }
+    @Override boolean canPage(float x, float y) { return hit == null && !editing; }
 
     @Override void arrange(int w, int h) {
         Context q = getContext();
+        loadAnims(2);
         rad = 57 * Prefs.get(q, "nround"); gap = 30 * Prefs.get(q, "ngap"); fill = 0.4f * Prefs.get(q, "nfill"); lines = Prefs.raw(q, "nlines");
         ripple = Prefs.get(q, "ripple") * 2;
         right = Prefs.raw(q, "swiperight"); left = Prefs.raw(q, "swipeleft");
-        listTop = Math.max(below(), 34 * w / 494f) + clock.setup(q, w) + 26 * w / 494f;
+        readClock();
         if (cards.isEmpty() && !host.demo && !host.lazy) load(NotifService.list());
         float y = 0;
         for (Card c : cards) {
@@ -184,6 +256,7 @@ final class NotifPanel extends Panel {
     @Override boolean animate(float dt) {
         since = host.dragging || host.closing ? 9 : since > 8 ? 0 : since + dt;
         boolean more = !host.dragging && !host.closing && since < 0.35f;
+        more |= runClock(dt);
         more |= arrive(clockIn, 0, dt);
         int n = 0;
         for (Card c : cards) more |= arrive(c.in, Math.min(9, 1.1f * ++n), dt); // top to bottom, one after another
@@ -222,8 +295,19 @@ final class NotifPanel extends Panel {
     @Override void paint(Canvas c, float a) {
         float shift = this.shift + host.leanX(), scroll = this.scroll - host.leanY();
         float cx = getWidth() / 2f;
-        float out = host.closing ? a : 1;
-        clock.draw(c, this, Math.max(below(), 34 * getWidth() / 494f) + (clockIn.go.x - 1) * 44 * u - scroll, shift, clockIn.fade() * out * (1 - clamp(scroll / (80 * u))));
+        float out = leaveFade(a);
+        Anim anim = moving();
+        if (shown) {
+            float y = clockBase() + clockY * clockUnit() - scroll, x = shift + clockX * clockUnit(), seen = out * (1 - clamp(scroll / (80 * u)));
+            if (anim == null) clock.draw(c, this, y + (clockIn.go.x - 1) * 44 * u, x, clockIn.fade() * seen);
+            else {
+                c.save();
+                float fade = carry(c, anim, clockIn, cx, y + clockH / 2);
+                clock.draw(c, this, y, x, fade * seen);
+                c.restore();
+            }
+        }
+        if (editing) { paintEditor(c, a); return; }
 
         float w = width(), kx = host.cornerRight() ? 0 : getWidth(); // the corner across from the controls
         int i = 0;
@@ -233,18 +317,28 @@ final class NotifPanel extends Panel {
             float px = mx + (kx - cx) * 0.13f * away, py = my - (Math.max(0, my) * 0.07f + 34 * u) * away;
             float z = k.in.size.x < 1 ? 0.80f + 0.20f * Math.max(0, k.in.size.x) : 1 + (k.in.size.x - 1) * 0.45f;
             // on its way out a card shrinks, blurs and fades while it glides on
+            float spin = 0, made = -1;
+            if (anim != null) {
+                float n = clockUnit();
+                anim.pose(q, k.in.size.x, mx / n, my / n, 247, getHeight() / n / 2, pose);
+                px = mx + pose[0] * n; py = my + pose[1] * n; z = pose[2]; spin = pose[3]; made = pose[4];
+            }
             float gone = k.out * k.out * (3 - 2 * k.out);
             z *= 1 - 0.16f * gone;
             k.r.set(px - w * z / 2, py - h * z / 2, px + w * z / 2, py + h * z / 2);
             if (k.r.bottom < 0 || k.r.top > getHeight() || k.r.right < 0 || k.r.left > getWidth()) continue;
             // cards fade as they slide under the top edge
-            float show = k.in.fade() * out * clamp((k.r.bottom - top) / (70 * u));
+            float show = (made < 0 ? k.in.fade() : made) * out * clamp(((made < 0 ? k.r.bottom : my + h / 2) - top) / (70 * u));
             if (show <= 0.004f) continue;
             behind(c, k, show, cx - w / 2 + shift, w);
             show *= Math.max(0, 1 - 0.8f * Math.abs(k.x.x) / getWidth()) * (1 - gone);
             if (show <= 0.004f) continue;
+            c.save();
+            if (spin != 0) c.rotate(spin, px, py);
             glass.shape(c, k.r, rad * u * z, WHITE, fill, show);
+            c.restore();
             record(k, w, h);
+            k.face.setRotationZ(spin);
             k.face.setTranslationX(px - w / 2); k.face.setTranslationY(py - h / 2);
             k.face.setScaleX(z); k.face.setScaleY(z); k.face.setAlpha(show);
             int soft = Math.round(gone * 9);
@@ -258,10 +352,23 @@ final class NotifPanel extends Panel {
         } else {
             float b = Math.min(getWidth() / 494f, getHeight() / 1130f), by = getHeight() - 58 * b, bx = getWidth() - 48 * b + shift;
             float z = 25 * b * (clearIn.size.x < 1 ? 0.6f + 0.4f * Math.max(0, clearIn.size.x) : 1 + (clearIn.size.x - 1) * 0.6f), ca = clearIn.fade() * out;
+            c.save();
+            if (anim != null) { z = 25 * b; ca = carry(c, anim, clearIn, bx, by) * out; }
             clear.set(bx - z, by - z, bx + z, by + z);
             glass.shape(c, clear, z, WHITE, 0.10f, ca);
             icon(c, R.drawable.ic_close, bx, by, 1.08f * z, WHITE, ca);
+            c.restore();
         }
+    }
+    private final float[] pose = new float[5];
+    /** Moves the canvas the way a hand-made animation has this thing, centred at x, y; returns its opacity. */
+    private float carry(Canvas c, Anim anim, Arrival in, float x, float y) {
+        float n = clockUnit();
+        anim.pose(in.go.x, in.size.x, x / n, y / n, 247, getHeight() / n / 2, pose);
+        c.translate(pose[0] * n, pose[1] * n);
+        c.rotate(pose[3], x, y);
+        c.scale(pose[2], pose[2], x, y);
+        return pose[4];
     }
     /** Draws a card's contents again only when they changed. Positions inside are counted from the card's own corner. */
     private void record(Card k, float w, float h) {
@@ -337,20 +444,26 @@ final class NotifPanel extends Panel {
 
     private final Runnable longPress = this::held;
     private void held() {
-        if (hit == null || mode != 0) return;
+        if (mode != 0) return;
+        if (hit == null) { // an empty spot: the clock editor
+            if (host.demo || UnlockActivity.locked(getContext())) return;
+            longDone = true; buzz(HapticFeedbackConstants.LONG_PRESS); edit(true);
+            return;
+        }
         longDone = true; hit.expanded = !hit.expanded; hit.x.v += 60 * u;
         buzz(HapticFeedbackConstants.LONG_PRESS);
         kick();
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (editing) return editTouch(e);
         float x = e.getX(), y = e.getY();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = lastX = x; downY = lastY = y; vx = vy = 0; lastT = e.getEventTime();
                 mode = 0; longDone = false; fling = 0; hit = null; over = 0;
                 if (!clear.contains(x, y)) for (Card c : cards) if (!c.gone && c.r.contains(x, y)) { hit = c; break; }
-                if (hit != null) postDelayed(longPress, 480);
+                if (!clear.contains(x, y)) postDelayed(longPress, hit != null ? 480 : 600);
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (longDone) return true;
