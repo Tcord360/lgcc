@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Power {
     /** Raise this whenever this class changes, so a helper left over from an older version replaces itself. */
-    static final int VERSION = 3;
+    static final int VERSION = 4;
     static final int SET = IBinder.FIRST_CALL_TRANSACTION, QUIT = SET + 1;
     static final int OK = 0, FAILED = 1, NOT_ADDED = 2;
     static final String PKG = "com.glasscenter.app", NAME = "glass_power";
@@ -28,7 +28,7 @@ public final class Power {
      */
     static String keeper() {
         return "n=0; while :; do apk=$(pm path " + PKG + " | head -n 1 | cut -d: -f2); "
-            + "if [ -n \"$apk\" ]; then n=0; CLASSPATH=\"$apk\" app_process /system/bin --nice-name=" + NAME + " " + Power.class.getName() + " && break; "
+            + "if [ -n \"$apk\" ]; then n=0; CLASSPATH=\"$apk\" KEPT=1 app_process /system/bin --nice-name=" + NAME + " " + Power.class.getName() + " && break; "
             + "else n=$((n+1)); [ $n -gt 40 ] && break; fi; sleep 3; done";
     }
     /** Written to the app's own folder. Nothing is installed or changed on the system. */
@@ -229,6 +229,10 @@ public final class Power {
                     new ProcessBuilder("sh", "/sdcard/Android/data/" + PKG + "/files/start.sh").start(); // the app was updated: start the new helper instead
                     return;
                 }
+                // An update moved the app's file. End, and the loop that started this starts the new code. Without that loop
+                // (KEPT not set) ending would be the end of the helper, so it carries on instead.
+                String now = r == null ? null : r.getString("apk");
+                if (now != null && moved(System.getenv("CLASSPATH"), now, System.getenv("KEPT"))) System.exit(2);
                 IBinder them = r == null ? null : r.getBinder("app");
                 if (them != null) { them.linkToDeath(() -> new Thread(() -> connect()).start(), 0); return; }
             }
@@ -236,5 +240,6 @@ public final class Power {
         try { Thread.sleep(5000); } catch (InterruptedException ignored) { }
         new Thread(() -> connect()).start();
     }
+    static boolean moved(String running, String installed, String kept) { return "1".equals(kept) && running != null && !running.equals(installed); }
     private Power() { }
 }

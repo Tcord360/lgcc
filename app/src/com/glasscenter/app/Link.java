@@ -69,7 +69,7 @@ public class Link extends ContentProvider {
         IBinder p = b == null ? null : b.getBinder("power");
         if (!"hello".equals(method) || p == null) return null;
         prepare(getContext()); // a helper from an older version restarts itself from this script, so it must be the new one
-        Bundle r = new Bundle(); r.putInt("version", Power.VERSION); r.putBinder("app", APP);
+        Bundle r = new Bundle(); r.putInt("version", Power.VERSION); r.putBinder("app", APP); r.putString("apk", getContext().getApplicationInfo().sourceDir);
         try { p.linkToDeath(() -> { if (power == p) power = null; }, 0); power = p; } catch (RemoteException e) { return null; }
         return r;
     }
