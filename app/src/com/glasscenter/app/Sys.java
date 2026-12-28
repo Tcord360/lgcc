@@ -113,6 +113,10 @@ final class Sys {
                     audio.setRingerMode(m == AudioManager.RINGER_MODE_NORMAL ? AudioManager.RINGER_MODE_VIBRATE
                         : m == AudioManager.RINGER_MODE_VIBRATE ? AudioManager.RINGER_MODE_SILENT : AudioManager.RINGER_MODE_NORMAL);
                     return true;
+                case NFC: // Android keeps these two to apps with the permission given from a computer
+                    android.nfc.NfcAdapter n = android.nfc.NfcAdapter.getDefaultAdapter(c);
+                    if (Boolean.TRUE.equals(android.nfc.NfcAdapter.class.getMethod(on ? "disable" : "enable").invoke(n))) return true;
+                    break;
                 case DND:
                     nm().setInterruptionFilter(on ? NotificationManager.INTERRUPTION_FILTER_ALL
                         : NotificationManager.INTERRUPTION_FILTER_PRIORITY);

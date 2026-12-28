@@ -55,6 +55,36 @@ final class Host extends FrameLayout {
         page.snap(startControls ? 0 : -1);
         lazy = startControls;
     }
+    // ---- the Wi-Fi and Bluetooth menus ----
+
+    private Picker menu;
+    void menu(boolean bluetooth) {
+        if (menu != null || closing) return;
+        menu = new Picker(getContext(), this, controls.sys, bluetooth, Math.max(controls.top, Panel.hole.bottom));
+        addView(menu, new LayoutParams(-1, -1));
+        menu.setAlpha(0); menu.setScaleX(0.92f); menu.setScaleY(0.92f);
+        menu.animate().alpha(1).scaleX(1).scaleY(1).setDuration(180).start();
+        controls.setVisibility(INVISIBLE); // the pane takes the place of the buttons
+        kick();
+    }
+    void closeMenu() {
+        if (menu == null) return;
+        keyboard(false);
+        removeView(menu); menu = null;
+        controls.setVisibility(VISIBLE);
+        requestFocus();
+        kick();
+    }
+    /** The panel stays out of the keyboard's way, except while a password is being typed into it. */
+    void keyboard(boolean on) {
+        if (!(getLayoutParams() instanceof WindowManager.LayoutParams)) return;
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) getLayoutParams();
+        int flags = on ? p.flags & ~WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM : p.flags | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+        if (flags == p.flags) return;
+        if (!on) getContext().getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
+        p.flags = flags;
+        try { getContext().getSystemService(WindowManager.class).updateViewLayout(this, p); } catch (Exception ignored) { }
+    }
     void setShot(Glass.Shot b, int statusBar) { shot = b; controls.setShot(b, statusBar); notifs.setShot(b, statusBar); setup(); }
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
@@ -229,6 +259,7 @@ final class Host extends FrameLayout {
     void show() { settle(true); }
     void hide() { settle(false); }
     private void settle(boolean go) {
+        if (!go) closeMenu();
         if (!go && !closing && onClosing != null) onClosing.run();
         if (go) veil = 0;
         else if (!closing) { showBar(); if (SystemClock.uptimeMillis() - barBack < REFLOW) veil = cover(); }
@@ -314,6 +345,7 @@ final class Host extends FrameLayout {
         more |= controls.follow(dt) | notifs.follow(dt);
         more |= controls.animate(dt) | notifs.animate(dt);
         invalidate(); controls.invalidate(); notifs.invalidate();
+        if (menu != null) menu.invalidate();
         return more;
     }
 
@@ -348,6 +380,7 @@ final class Host extends FrameLayout {
 
     @Override public boolean onInterceptTouchEvent(MotionEvent e) {
         if (demo) return true;
+        if (menu != null) return false; // the menu has every touch to itself
         float x = e.getX(), y = e.getY();
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
             down(e);
@@ -372,6 +405,7 @@ final class Host extends FrameLayout {
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (demo) return false;
+        if (menu != null) return true; // what is left of the hold that opened it
         float x = e.getX(), y = e.getY(), h = 0.55f * getHeight();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: return onPill;
@@ -418,7 +452,9 @@ final class Host extends FrameLayout {
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if (e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-            if (e.getAction() == KeyEvent.ACTION_UP && !current().back()) hide();
+            if (e.getAction() == KeyEvent.ACTION_UP) {
+                if (menu != null) closeMenu(); else if (!current().back()) hide();
+            }
             return true;
         }
         return super.dispatchKeyEvent(e);
