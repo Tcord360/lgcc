@@ -131,10 +131,25 @@ final class Live {
         Paint p = new Paint(Paint.FILTER_BITMAP_FLAG); RectF d = new RectF();
         boolean any = false;
         for (int i = 0; i < got.length; i++) if (got[i] != null) {
-            d.set(at[i].left * scale, at[i].top * scale, at[i].right * scale, at[i].bottom * scale);
+            place(at[i], got[i].getWidth(), got[i].getHeight(), Math.round(base.getHeight() / scale), d);
+            d.set(d.left * scale, d.top * scale, d.right * scale, d.bottom * scale);
             c.drawBitmap(got[i], null, d, p); got[i].recycle(); got[i] = null; any = true;
         }
         return any;
+    }
+    /**
+     * Where a window's picture belongs on screen. The bounds Android reports leave out what the status bar, the
+     * keyboard and the like cover, but the picture is of the whole window: squeezed into the bounds, the app looks
+     * shrunk and moved. So a picture that is larger than its bounds keeps its own size.
+     */
+    static void place(Rect at, int w, int h, int screenHeight, RectF out) {
+        float left = at.left, top = at.top, wide = Math.max(w, at.width()), tall = at.height();
+        if (h > at.height()) {
+            tall = h;
+            // only the status bar is above it, or it reaches past the bottom: the window starts higher than its bounds
+            top = at.top <= screenHeight / 16 ? Math.min(0, at.top) : Math.min(at.top, screenHeight - h);
+        }
+        out.set(left, top, left + wide, top + tall);
     }
     /** A tiny version of the picture, enough to tell whether anything visible moved. */
     static int[] sign(Bitmap b) {
