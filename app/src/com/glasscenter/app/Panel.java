@@ -58,6 +58,8 @@ abstract class Panel extends View {
     /** Seconds the hand-made closing takes, 0 for the built-in one. */
     float closeSeconds() { return closeAnim == null ? 0 : closeAnim.total(); }
     void ran(float at) { run = at < 1 ? 0 : 99; }
+    void seek(float seconds) { run = seconds; }
+    void flight(float at) { }
     /** Moves a hand-made opening on; returns true while it is still going. */
     boolean runClock(float dt) {
         if (openAnim == null || host.leaving()) return false; // a closing has its own progress

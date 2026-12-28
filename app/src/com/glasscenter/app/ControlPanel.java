@@ -466,7 +466,9 @@ final class ControlPanel extends Panel {
     /** Steps from the corner the controls come out of: 0 is nearest, about 9 is furthest. */
     private float far(Tile t) { return t.row * 0.8f + (host.cornerRight() ? 4 - t.col - t.cw : t.col) * 0.9f; }
     /** Puts every button at the same point of its arrival, without motion. */
-    void flight(float at) { for (Tile t : all) { t.go.snap(at); t.size.snap(at); t.held = at; } since = at < 1 ? 0 : 1; ran(at); }
+    /** The point hand-made paths are measured from (the middle of the grid), and the pixels in one of their units. */
+    void reference(float[] out) { out[0] = x0 + 242 * u; out[1] = y0 + (TOP + 3 * PITCH) * u; out[2] = u; }
+    @Override void flight(float at) { for (Tile t : all) { t.go.snap(at); t.size.snap(at); t.held = at; } since = at < 1 ? 0 : 1; ran(at); }
     private float since; private int budget;
     private boolean arrive(float dt) {
         boolean more = false;
@@ -857,6 +859,12 @@ final class ControlPanel extends Panel {
         if (inEdit() || UnlockActivity.locked(getContext())) return; // the layout is not for whoever finds the phone
         Tile h = hit;
         eaten = true;
+        if (h != null && (h.id == Sys.WIFI || h.id == Sys.BT || h.id == Sys.SHARE)) { // these have a menu of their own
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            if (h.id == Sys.SHARE) sys.screen(h.id); else sys.start(PickActivity.menu(getContext(), h.id == Sys.BT));
+            hit = null; hide();
+            return;
+        }
         if (h != null) { h.press.target = 1; h.stretch.target = 0; }
         setEdit(true);
         if (h != null) grab(h, downX, downY);

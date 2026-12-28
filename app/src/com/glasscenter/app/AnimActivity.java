@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.*;
@@ -27,6 +28,9 @@ public class AnimActivity extends Activity {
         super.onCreate(b);
         d = getResources().getDisplayMetrics().density;
         ui = new Ui(this);
+        WindowManager.LayoutParams lp = getWindow().getAttributes(); // the editor draws around the camera too
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        getWindow().setAttributes(lp);
         showList();
     }
     @Override public void onBackPressed() { if (draft != null) showList(); else super.onBackPressed(); }
@@ -42,7 +46,12 @@ public class AnimActivity extends Activity {
     // ---- the list ----
 
     private void showList() {
-        draft = null; stage = null;
+        draft = null; stage = null; host = null; playing = false;
+        if (sys != null) { sys.release(); sys = null; }
+        Window w = getWindow();
+        w.setDecorFitsSystemWindows(true);
+        WindowInsetsController bars = w.getDecorView().getWindowInsetsController();
+        if (bars != null) bars.show(WindowInsets.Type.systemBars());
         list = Anim.all(this);
         LinearLayout r = root();
         TextView h = text("Animations", 24, ui.text); h.setPadding(dp(4), dp(20), 0, dp(16)); r.addView(h);
@@ -105,34 +114,151 @@ public class AnimActivity extends Activity {
 
     // ---- the editor ----
 
+    private Host host;
+    private Sys sys;
+    private Timeline timeline;
+    private Curve curve;
+    private View sheet, chip;
+    private ScrollView options;
+    private TextView keyLabel, how;
+    private int scene;
+    private float time;
+    private boolean playing;
+    private long last, holdUntil;
+
+    private final Runnable step = new Runnable() {
+        @Override public void run() {
+            if (!playing || stage == null) return;
+            long now = SystemClock.uptimeMillis();
+            if (now >= holdUntil) {
+                time += Math.min(0.05f, (now - last) / 1000f);
+                if (time >= length()) { time = length(); playing = false; }
+                show();
+            }
+            last = now;
+            if (playing) stage.postOnAnimation(this);
+        }
+    };
+    /** Seconds the whole animation takes. */
+    private float length() { return draft.ease == Anim.SPRING ? 1.2f : draft.total(); }
+    private void play() {
+        if (stage == null) return;
+        time = 0; playing = true; last = SystemClock.uptimeMillis();
+        holdUntil = last + (draft.closing ? 500 : 250); // a closing is seen at rest first
+        show();
+        stage.removeCallbacks(step); stage.postOnAnimation(step);
+    }
+    /** Draws everything as it is at this moment. */
+    private void show() {
+        if (host == null || host.getWidth() == 0) return;
+        host.pose(!asCards, draft, time);
+        stage.invalidate(); timeline.invalidate(); label();
+    }
+    private void seek(float t) { playing = false; time = Math.max(0, Math.min(length(), t)); show(); }
+
     private void showEditor(Anim from, int index) {
         draft = from; at = index; // list is read afresh after leaving, so changing this one in place is safe
-        LinearLayout r = root();
-        EditText name = new EditText(this); name.setText(draft.name); name.setSingleLine(); name.setTextColor(ui.text); name.setTextSize(19);
-        r.addView(name);
-        r.addView(text(draft.closing ? "Draw with your finger: start on the white square, and finish where it should go."
-            : "Draw with your finger: start where it should come from, and finish on the white square.", 14, ui.soft));
-        stage = new Stage(this);
-        r.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1.2f));
+        time = 0; selected = -1; playing = false;
+        Window w = getWindow();
+        w.setDecorFitsSystemWindows(false);
+        w.getDecorView().post(() -> {
+            WindowInsetsController k = w.getInsetsController();
+            if (draft != null && k != null) { k.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); k.hide(WindowInsets.Type.systemBars()); }
+        });
+        WindowMetrics m = getSystemService(WindowManager.class).getMaximumWindowMetrics();
+        Panel.capsule.setEmpty(); Panel.camera(m.getWindowInsets());
 
-        ScrollView s = new ScrollView(this);
+        FrameLayout r = new FrameLayout(this); r.setBackgroundColor(0xFF000000);
+        r.addView(screen(m), new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
+        stage = new Stage(this, m);
+        r.addView(stage, new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
+        screenBox = r;
+
+        name = new EditText(this); name.setText(draft.name); name.setSingleLine(); name.setTextColor(ui.text); name.setTextSize(17);
+        LinearLayout panel = new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(round((ui.bg & 0xFFFFFF) | 0xF2000000, 26)); panel.setPadding(dp(10), dp(10), dp(10), dp(10)); panel.setClickable(true);
+        sheet = panel;
+
+        options = new ScrollView(this); options.setVisibility(View.GONE);
+        options.addView(options());
+        panel.addView(options, new LinearLayout.LayoutParams(-1, (int) (m.getBounds().height() * 0.36f)));
+
+        keyLabel = text("", 13, ui.soft); keyLabel.setGravity(Gravity.CENTER); keyLabel.setPadding(0, dp(4), 0, dp(4));
+        panel.addView(keyLabel);
+        timeline = new Timeline(this);
+        panel.addView(timeline, -1, dp(132));
+        panel.addView(row(small("+ Key", v -> addKey()), small("Delete", v -> deleteKey()), small("\u2039 10 ms", v -> nudge(-10, 0)), small("10 ms \u203a", v -> nudge(10, 0))), space(6));
+        TextView glide = small(draft.smooth ? "Smooth" : "Sharp", null);
+        glide.setOnClickListener(v -> { draft.smooth = !draft.smooth; glide.setText(draft.smooth ? "Smooth" : "Sharp"); show(); });
+        panel.addView(row(small("\u2212 1%", v -> nudge(0, -0.01f)), small("+ 1%", v -> nudge(0, 0.01f)), glide, small("Options", v -> {
+            options.setVisibility(options.getVisibility() == View.GONE ? View.VISIBLE : View.GONE);
+        })), space(6));
+        TextView save = small("Save", v -> {
+            String n = name.getText().toString().trim();
+            if (!n.isEmpty()) draft.name = n;
+            if (at < 0) { list.add(draft); at = list.size() - 1; } else list.set(at, draft);
+            Anim.save(this, list);
+            Anim.choose(this, (asCards ? 2 : 0) + (draft.closing ? 1 : 0), at + 1); // used at once, where it was previewed
+            showList();
+        });
+        save.setTextColor(ui.onStrong); save.setBackground(round(ui.strong, 14));
+        panel.addView(row(small("Cancel", v -> showList()), small("Hide", v -> hideSheet(true)), small("Play", v -> play()), save), space(6));
+        FrameLayout.LayoutParams low = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        low.setMargins(dp(8), 0, dp(8), dp(8));
+        r.addView(panel, low);
+        TextView show = button("Show controls", true, v -> hideSheet(false));
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        corner.setMargins(0, 0, dp(14), dp(14));
+        show.setVisibility(View.GONE); chip = show;
+        r.addView(show, corner);
+        setContentView(r);
+        stage.post(this::play);
+        Toast.makeText(this, draft.closing ? "Draw on the screen to where it should go" : "Draw on the screen from where it should come", Toast.LENGTH_LONG).show();
+    }
+    private FrameLayout screenBox;
+    private EditText name;
+    private void hideSheet(boolean hide) { sheet.setVisibility(hide ? View.GONE : View.VISIBLE); chip.setVisibility(hide ? View.VISIBLE : View.GONE); }
+
+    /** The real panel, at the real size, with its real glass over a sample screen. */
+    private Host screen(WindowMetrics m) {
+        int w = m.getBounds().width(), h = m.getBounds().height();
+        if (sys != null) sys.release();
+        sys = new Sys(getApplicationContext());
+        host = new Host(this, sys, true);
+        host.demo = true; host.frozen = true; host.lazy = false;
+        host.notifs.demo();
+        host.setShot(Glass.shot(this, Preview.sample(scene, w, h, w / 494f)), m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top);
+        host.addOnLayoutChangeListener((v, a, b, c, d2, e, f, g, i) -> v.post(this::show));
+        return host;
+    }
+    private void newScreen() {
+        scene = (scene + 1) % 3;
+        screenBox.removeViewAt(0);
+        WindowMetrics m = getSystemService(WindowManager.class).getMaximumWindowMetrics();
+        screenBox.addView(screen(m), 0, new FrameLayout.LayoutParams(m.getBounds().width(), m.getBounds().height()));
+    }
+
+    private View options() {
         LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
-        s.addView(col);
-        r.addView(s, new LinearLayout.LayoutParams(-1, 0, 1));
+        col.addView(name);
         col.addView(cycle(() -> asCards ? "Preview: notifications" : "Preview: controls", () -> asCards = !asCards), space(4));
-        TextView how = button("Easing: " + Anim.EASES[draft.ease], false, null);
+        col.addView(button("Change what is behind the glass", false, v -> { newScreen(); }), space(8));
+        how = button("Easing: " + Anim.EASES[draft.ease], false, null);
         col.addView(how, space(8));
         LinearLayout timing = new LinearLayout(this); timing.setOrientation(LinearLayout.VERTICAL);
         col.addView(timing);
-        Curve curve = new Curve(this, how);
-        timing.addView(curve, -1, dp(190));
-        slider(timing, "Time", 100, 1200, draft.ms, " ms", v -> draft.ms = v);
-        timing.setVisibility(draft.ease == Anim.SPRING ? View.GONE : View.VISIBLE);
-        how.setOnClickListener(v -> {
-            draft.ease = draft.ease + 1 < Anim.EASES.length ? draft.ease + 1 : draft.closing ? 1 : Anim.SPRING;
+        curve = new Curve(this, how);
+        timing.addView(curve, -1, dp(170));
+        slider(timing, "Time", 100, 2000, draft.ms, " ms", v -> draft.ms = v);
+        Runnable fit = () -> {
             how.setText("Easing: " + Anim.EASES[draft.ease]);
             timing.setVisibility(draft.ease == Anim.SPRING ? View.GONE : View.VISIBLE);
-            curve.invalidate(); stage.play();
+            curve.setVisibility(draft.ease == Anim.KEYS ? View.GONE : View.VISIBLE);
+        };
+        easingChanged = fit; fit.run();
+        how.setOnClickListener(v -> {
+            draft.ease = draft.ease + 1 < Anim.EASES.length ? draft.ease + 1 : draft.closing ? 1 : Anim.SPRING;
+            selected = -1; fit.run(); play();
         });
         String far = draft.closing ? "End " : "Start ";
         slider(col, far + "size", 5, 200, Math.round(draft.size * 100), "%", v -> draft.size = v / 100f);
@@ -146,23 +272,116 @@ public class AnimActivity extends Activity {
         // the app's own feel, shared with everything else that moves
         slider(col, "Bounce", 0, 100, Prefs.raw(this, "bounce"), "%", v -> Prefs.of(this).edit().putInt("bounce", v).apply());
         slider(col, "Speed", 0, 100, Prefs.raw(this, "speed"), "%", v -> Prefs.of(this).edit().putInt("speed", v).apply());
+        return col;
+    }
+    private Runnable easingChanged;
 
-        LinearLayout row = new LinearLayout(this); row.setPadding(0, dp(8), 0, 0);
-        row.addView(button("Cancel", false, v -> showList()), new LinearLayout.LayoutParams(0, dp(48), 1));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1); p.leftMargin = dp(8);
-        row.addView(button("Play", false, v -> stage.play()), p);
-        LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(0, dp(48), 1); q.leftMargin = dp(8);
-        row.addView(button("Save", true, v -> {
-            String n = name.getText().toString().trim();
-            if (!n.isEmpty()) draft.name = n;
-            if (at < 0) { list.add(draft); at = list.size() - 1; } else list.set(at, draft);
-            Anim.save(this, list);
-            Anim.choose(this, (asCards ? 2 : 0) + (draft.closing ? 1 : 0), at + 1); // used at once, where it was previewed
-            showList();
-        }), q);
-        r.addView(row);
-        setContentView(r);
-        stage.play();
+    // ---- keyframes ----
+
+    private int selected = -1;
+    private int keys() { return draft.keys.length / 2; }
+    /** Turns whatever easing there is into keyframes that move the same way, so they can be edited. */
+    private void useKeys() {
+        if (draft.ease == Anim.KEYS) return;
+        float[] k = new float[6];
+        for (int i = 0; i < 3; i++) { float t = 0.25f * (i + 1); k[2 * i] = t; k[2 * i + 1] = draft.ease == Anim.SPRING ? 1 - (1 - t) * (1 - t) : draft.ease(t); }
+        draft.keys = k; draft.ease = Anim.KEYS; selected = -1;
+        easingChanged.run();
+    }
+    private void addKey() {
+        useKeys();
+        float t = Math.max(0.02f, Math.min(0.98f, time / draft.seconds()));
+        if (time <= 0 || time >= draft.seconds()) t = 0.5f;
+        float[] k = draft.keys;
+        int i = 0;
+        while (i < keys() && k[2 * i] < t) i++;
+        if (i < keys() && k[2 * i] - t < 0.01f || i > 0 && t - k[2 * i - 2] < 0.01f) { selected = i < keys() && k[2 * i] - t < 0.01f ? i : i - 1; show(); return; }
+        float p = draft.ease(t);
+        float[] n = new float[k.length + 2];
+        System.arraycopy(k, 0, n, 0, 2 * i); n[2 * i] = t; n[2 * i + 1] = p; System.arraycopy(k, 2 * i, n, 2 * i + 2, k.length - 2 * i);
+        draft.keys = n; selected = i;
+        seek(t * draft.seconds());
+    }
+    private void deleteKey() {
+        if (draft.ease != Anim.KEYS || selected < 0 || selected >= keys()) return;
+        float[] k = draft.keys, n = new float[k.length - 2];
+        System.arraycopy(k, 0, n, 0, 2 * selected); System.arraycopy(k, 2 * selected + 2, n, 2 * selected, n.length - 2 * selected);
+        draft.keys = n; selected = -1; show();
+    }
+    /** Moves the chosen keyframe, staying between its neighbours. */
+    private void place(float t, float p) {
+        float[] k = draft.keys;
+        float low = selected == 0 ? 0.005f : k[2 * selected - 2] + 0.005f, high = selected == keys() - 1 ? 0.995f : k[2 * selected + 2] - 0.005f;
+        k[2 * selected] = Math.max(low, Math.min(high, t));
+        k[2 * selected + 1] = Math.max(-0.25f, Math.min(1.25f, p));
+        seek(k[2 * selected] * draft.seconds());
+    }
+    private void nudge(int ms, float progress) {
+        if (draft.ease != Anim.KEYS || selected < 0 || selected >= keys()) { if (ms != 0) seek(time + ms / 1000f); return; }
+        place(draft.keys[2 * selected] + ms / (float) draft.ms, draft.keys[2 * selected + 1] + progress);
+    }
+    private void label() {
+        String at = Math.round(time * 1000) + " of " + Math.round(length() * 1000) + " ms";
+        if (draft.ease == Anim.KEYS && selected >= 0 && selected < keys())
+            at = "Keyframe " + (selected + 1) + ": " + Math.round(draft.keys[2 * selected] * draft.ms) + " ms, " + Math.round(draft.keys[2 * selected + 1] * 100) + "% of the way";
+        keyLabel.setText(at);
+    }
+
+    /** Time runs right, progress up. Drag a diamond to retime it, or drag anywhere else to scrub. */
+    private final class Timeline extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private boolean onKey;
+
+        Timeline(Context c) { super(c); setContentDescription("Timeline"); }
+        private float left() { return dp(14); }
+        private float wide() { return getWidth() - dp(28); }
+        private float x(float seconds) { return left() + wide() * seconds / length(); }
+        private float y(float progress) { return getHeight() * (1.25f - progress) / 1.5f; }
+
+        @Override protected void onDraw(Canvas c) {
+            p.setStyle(Paint.Style.FILL); p.setColor(ui.group); c.drawRoundRect(0, 0, getWidth(), getHeight(), dp(16), dp(16), p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(1)); p.setColor(ui.track);
+            c.drawLine(left(), y(0), left() + wide(), y(0), p); c.drawLine(left(), y(1), left() + wide(), y(1), p);
+            for (float t = 0.1f; t < length(); t += 0.1f) c.drawLine(x(t), getHeight() - dp(8), x(t), getHeight(), p);
+            if (draft.ease != Anim.SPRING) {
+                path.rewind();
+                for (int i = 0; i <= 120; i++) {
+                    float t = i / 120f, px = x(t * draft.seconds()), py = y(draft.ease(t));
+                    if (i == 0) path.moveTo(px, py); else path.lineTo(px, py);
+                }
+                p.setStrokeWidth(dp(3)); p.setColor(0xFF0A84FF); c.drawPath(path, p);
+            }
+            p.setStyle(Paint.Style.FILL);
+            if (draft.ease == Anim.KEYS) for (int i = 0; i < keys(); i++) {
+                float px = x(draft.keys[2 * i] * draft.seconds()), py = y(draft.keys[2 * i + 1]), z = dp(i == selected ? 9 : 7);
+                path.rewind(); path.moveTo(px, py - z); path.lineTo(px + z, py); path.lineTo(px, py + z); path.lineTo(px - z, py); path.close();
+                p.setColor(i == selected ? 0xFFFF9F0A : ui.strong); c.drawPath(path, p);
+            }
+            p.setColor(0xFFFF453A); c.drawRect(x(time) - dp(1), 0, x(time) + dp(1), getHeight(), p);
+            c.drawCircle(x(time), dp(6), dp(5), p);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            float ex = e.getX(), ey = e.getY();
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+                onKey = false;
+                if (draft.ease == Anim.KEYS) {
+                    double best = dp(24);
+                    for (int i = 0; i < keys(); i++) {
+                        double d2 = Math.hypot(ex - x(draft.keys[2 * i] * draft.seconds()), ey - y(draft.keys[2 * i + 1]));
+                        if (d2 < best) { best = d2; selected = i; onKey = true; }
+                    }
+                }
+                if (onKey) { seek(draft.keys[2 * selected] * draft.seconds()); return true; }
+                selected = -1;
+            }
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN || e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                if (onKey) place((ex - left()) / wide() * length() / draft.seconds(), 1.25f - ey / getHeight() * 1.5f);
+                else seek((ex - left()) / wide() * length());
+            }
+            return true;
+        }
     }
 
     private interface Set { void set(int v); }
@@ -174,136 +393,102 @@ public class AnimActivity extends Activity {
         s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int v, boolean user) { if (user) { set.set(v); t.setText(name + "  " + v + unit); } }
             @Override public void onStartTrackingTouch(SeekBar b) { }
-            @Override public void onStopTrackingTouch(SeekBar b) { stage.play(); }
+            @Override public void onStopTrackingTouch(SeekBar b) { play(); }
         });
         col.addView(s, -1, dp(40));
     }
     private View cycle(Words words, Runnable next) {
         TextView b = button(words.get(), false, null);
-        b.setOnClickListener(v -> { next.run(); b.setText(words.get()); stage.play(); });
+        b.setOnClickListener(v -> { next.run(); b.setText(words.get()); play(); });
         return b;
     }
 
-    /** A small control center to draw on and to watch. */
+    /** Lies over the whole screen: the camera cutout where it really is, the path, and the finger drawing a new one. */
     private final class Stage extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Spring[] go = new Spring[20], grow = new Spring[20];
-        private final float[] pose = new float[5];
+        private final Path line = new Path(), cutout = new Path();
+        private final RectF hole = new RectF();
         private final List<float[]> drawn = new ArrayList<>();
-        private final Path line = new Path();
-        private long started, last;
-        private boolean drawing;
+        private final float[] ref = new float[3];
+        private boolean drawing, was;
 
-        Stage(Context c) {
+        Stage(Context c, WindowMetrics m) {
             super(c);
-            for (int i = 0; i < go.length; i++) { go[i] = new Spring(0, 1, 1); grow[i] = new Spring(0, 1, 1); }
+            DisplayCutout d = m.getWindowInsets().getDisplayCutout();
+            if (d != null) {
+                Path exact = Build.VERSION.SDK_INT >= 31 ? d.getCutoutPath() : null;
+                if (exact != null) cutout.set(exact);
+                else for (Rect r : d.getBoundingRects()) cutout.addRoundRect(new RectF(r), r.width() / 2f, r.width() / 2f, Path.Direction.CW);
+                hole.set(d.getBoundingRectTop());
+            }
         }
-        void play() {
-            for (int i = 0; i < go.length; i++) { go[i].snap(0); grow[i].snap(0); }
-            started = SystemClock.uptimeMillis() + 250; last = 0;
-            invalidate();
+        /** Where paths are measured from, and the pixels in one of their units. */
+        private void reference() {
+            if (asCards) { ref[0] = getWidth() / 2f; ref[1] = getHeight() / 2f; ref[2] = getWidth() / 494f; }
+            else host.controls.reference(ref);
         }
-        /** Cards or the grid of controls. */
-        private int count() { return asCards ? 4 : 20; }
-        /** Layout units to pixels; the grid is shrunk so there is room around it to draw in. */
-        private float unit() { return Math.min(getWidth() / 620f, getHeight() / 700f); }
-        private static final float PITCH = 120, CELL = 97;
-        private float homeX(int col) { return 242 + (col - 1.5f) * PITCH; }
-        private float homeY(int row) { return 290 + (row - 2) * PITCH; }
-
         @Override protected void onDraw(Canvas c) {
-            float k = unit(), ox = getWidth() / 2f - 242 * k, oy = getHeight() / 2f - 290 * k;
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFF15161A);
-            c.drawRoundRect(0, 0, getWidth(), getHeight(), dp(24), dp(24), p);
-            c.save(); c.clipRect(0, 0, getWidth(), getHeight());
-            long now = SystemClock.uptimeMillis();
-            float dt = last == 0 ? 0.008f : (now - last) / 1000f;
-            last = now;
-            float speed = Prefs.speed(getContext()), bounce = Prefs.damping(getContext());
-            boolean more = false, timed = draft.ease != Anim.SPRING;
-            // a closing is shown from rest: first everything where it belongs, then it leaves
-            float time = (now - started - (draft.closing ? 350 : 0)) / 1000f;
-            for (int i = 0; i < count(); i++) {
-                int row = asCards ? i : i / 4, col = asCards ? 0 : i % 4;
-                float far = asCards ? draft.delay(i * 1.1f + 1, i, 0, 4, 1) : draft.delay(row * 0.8f + (3 - col) * 0.9f, row, col, 1, 1);
-                float q, big;
-                if (timed) {
-                    q = big = draft.at(time, far);
-                    more |= time < draft.total();
-                } else {
-                    go[i].tune(Math.max(60, 330 - 9 * far) * speed, 0.35f + 0.65f * bounce);
-                    grow[i].tune(Math.max(50, 270 - 7 * far) * speed, 0.22f + 0.65f * bounce);
-                    boolean due = now - started >= 15 * far / speed;
-                    go[i].target = grow[i].target = due ? 1 : 0;
-                    more |= go[i].step(dt) | grow[i].step(dt) | !due;
-                    q = go[i].x; big = grow[i].x;
+            reference();
+            p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+            if (!playing) {
+                line.rewind();
+                if (drawing) for (int i = 0; i < drawn.size(); i++) { float[] q = drawn.get(i); if (i == 0) line.moveTo(q[0], q[1]); else line.lineTo(q[0], q[1]); }
+                else for (int i = 0; i < draft.path.length; i += 2) {
+                    float x = ref[0] + draft.path[i] * ref[2], y = ref[1] + draft.path[i + 1] * ref[2];
+                    if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
                 }
-                float hx = asCards ? 242 : homeX(col), hy = asCards ? 130 + i * 110 : homeY(row);
-                if (drawing) { pose[0] = pose[1] = pose[3] = 0; pose[2] = 1; pose[4] = 0.25f; }
-                else draft.pose(q, big, hx, hy, 242, 290, pose);
-                float x = ox + (hx + pose[0]) * k, y = oy + (hy + pose[1]) * k;
-                float halfW = (asCards ? 440 : CELL) / 2 * pose[2] * k, halfH = CELL / 2 * pose[2] * k, corner = halfH * 0.7f;
-                c.save(); c.rotate(pose[3], x, y);
-                p.setColor(0xFF8E9399); p.setAlpha((int) (200 * Math.max(0, Math.min(1, pose[4]))));
-                c.drawRoundRect(x - halfW, y - halfH, x + halfW, y + halfH, corner, corner, p);
-                c.restore();
+                p.setStrokeWidth(dp(3)); p.setColor(0xFF0A84FF); c.drawPath(line, p);
+                p.setStrokeWidth(dp(2)); p.setColor(0xFFFFFFFF); c.drawCircle(ref[0], ref[1], dp(10), p);
+                if (!drawing) { p.setStyle(Paint.Style.FILL); p.setColor(0xFF0A84FF); c.drawCircle(ref[0] + draft.path[0] * ref[2], ref[1] + draft.path[1] * ref[2], dp(8), p); }
             }
-            // the square to finish on
-            float hx = ox + homeX(1) * k, hy = oy + homeY(2) * k, h = CELL / 2 * k;
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(0xFFFFFFFF);
-            c.drawRoundRect(hx - h, hy - h, hx + h, hy + h, h * 0.7f, h * 0.7f, p);
-            // the path, shown as it lies on that square
-            line.rewind();
-            if (drawing) for (int i = 0; i < drawn.size(); i++) { float[] q = drawn.get(i); if (i == 0) line.moveTo(q[0], q[1]); else line.lineTo(q[0], q[1]); }
-            else for (int i = 0; i < draft.path.length; i += 2) {
-                float x = hx + draft.path[i] * k, y = hy + draft.path[i + 1] * k;
-                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
-            }
-            p.setStrokeWidth(dp(3)); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND); p.setColor(0xFF0A84FF);
-            c.drawPath(line, p);
-            p.setStyle(Paint.Style.FILL);
-            if (!drawing) c.drawCircle(hx + draft.path[0] * k, hy + draft.path[1] * k, dp(6), p);
-            c.restore();
-            if (more && !drawing) postInvalidateOnAnimation();
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFF000000); c.drawPath(cutout, p);
         }
-
+        /** Close to the top edge or the camera means exactly there. */
+        private float[] snapped(float x, float y) {
+            if (!hole.isEmpty() && Math.hypot(x - hole.centerX(), y - hole.centerY()) < dp(28)) return new float[]{hole.centerX(), hole.centerY()};
+            return new float[]{x, y < dp(20) ? 0 : y};
+        }
         @Override public boolean onTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                    drawing = true; drawn.clear(); drawn.add(new float[]{e.getX(), e.getY()});
+                    playing = false; drawing = true; drawn.clear(); drawn.add(snapped(e.getX(), e.getY()));
+                    was = sheet.getVisibility() == View.VISIBLE;
+                    time = draft.closing ? 0 : length(); show(); // everything at rest while drawing
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (!drawing) return true;
-                    float[] was = drawn.get(drawn.size() - 1);
-                    if (Math.hypot(e.getX() - was[0], e.getY() - was[1]) > dp(4)) drawn.add(new float[]{e.getX(), e.getY()});
+                    float[] q = drawn.get(drawn.size() - 1);
+                    if (Math.hypot(e.getX() - q[0], e.getY() - q[1]) > dp(4)) { drawn.add(new float[]{e.getX(), e.getY()}); if (was) sheet.setAlpha(0); }
                     break;
                 case MotionEvent.ACTION_UP:
                     if (!drawing) return true;
-                    drawing = false;
-                    // a closing is drawn outwards; turned round, it is stored like an opening
-                    if (draft.closing) java.util.Collections.reverse(drawn);
-                    float[] end = drawn.get(drawn.size() - 1), first = drawn.get(0);
-                    float k = unit(), length = 0;
-                    for (int i = 1; i < drawn.size(); i++) length += (float) Math.hypot(drawn.get(i)[0] - drawn.get(i - 1)[0], drawn.get(i)[1] - drawn.get(i - 1)[1]);
-                    // a tap draws nothing: it keeps the path there was
-                    if (length > dp(12) && (Math.hypot(first[0] - end[0], first[1] - end[1]) > dp(4) || length > dp(60))) {
-                        int n = Math.min(120, drawn.size());
-                        float[] path = new float[n * 2];
-                        for (int i = 0; i < n; i++) {
-                            float[] q = drawn.get(Math.round(i * (drawn.size() - 1) / (float) (n - 1)));
-                            path[2 * i] = (q[0] - end[0]) / k; path[2 * i + 1] = (q[1] - end[1]) / k;
-                        }
-                        draft.path = path;
-                    }
-                    play();
+                    drawing = false; sheet.setAlpha(1);
+                    finishPath(snapped(e.getX(), e.getY()));
                     break;
                 case MotionEvent.ACTION_CANCEL:
-                    drawing = false; play();
+                    drawing = false; sheet.setAlpha(1); play();
                     break;
             }
             invalidate();
             return true;
+        }
+        /** The far end is where the finger started (opening) or lifted (closing); the other end is where things belong. */
+        private void finishPath(float[] up) {
+            drawn.add(up);
+            float length = 0;
+            for (int i = 1; i < drawn.size(); i++) length += (float) Math.hypot(drawn.get(i)[0] - drawn.get(i - 1)[0], drawn.get(i)[1] - drawn.get(i - 1)[1]);
+            if (length < dp(12)) { play(); return; } // a tap keeps the path there was
+            reference();
+            // a closing is drawn outwards; turned round, it is stored like an opening
+            if (draft.closing) java.util.Collections.reverse(drawn);
+            int n = Math.min(120, drawn.size());
+            float[] path = new float[n * 2 + 2];
+            for (int i = 0; i < n; i++) {
+                float[] q = drawn.get(Math.round(i * (drawn.size() - 1) / (float) (n - 1)));
+                path[2 * i] = (q[0] - ref[0]) / ref[2]; path[2 * i + 1] = (q[1] - ref[1]) / ref[2];
+            }
+            draft.path = path; // the last pair stays 0, 0
+            play();
         }
     }
 
@@ -344,11 +529,20 @@ public class AnimActivity extends Activity {
                 draft.curve[held] = Math.max(0, Math.min(1, (x - dp(16)) / (getWidth() - dp(32))));
                 draft.curve[held + 1] = Math.max(-0.6f, Math.min(1.6f, 0.5f - (y - getHeight() / 2f) / (getHeight() * 0.45f)));
                 invalidate();
-            } else { held = -1; stage.play(); }
+            } else { held = -1; play(); }
             return true;
         }
     }
 
+    private TextView small(String s, View.OnClickListener l) {
+        TextView t = button(s, false, l); t.setTextSize(13); t.setMinHeight(dp(40)); t.setPadding(0, 0, 0, 0); t.setBackground(round(ui.track, 14));
+        return t;
+    }
+    private LinearLayout row(View... v) {
+        LinearLayout r = new LinearLayout(this);
+        for (int i = 0; i < v.length; i++) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(40), 1); if (i > 0) p.leftMargin = dp(6); r.addView(v[i], p); }
+        return r;
+    }
     private TextView button(String s, boolean strong, View.OnClickListener l) {
         TextView t = text(s, 15, strong ? ui.onStrong : ui.text);
         t.setGravity(Gravity.CENTER); t.setMinHeight(dp(48)); t.setPadding(dp(12), 0, dp(12), 0);

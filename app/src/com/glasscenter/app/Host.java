@@ -274,7 +274,29 @@ final class Host extends FrameLayout {
         kick();
     }
 
-    void kick() { if (!running) { running = true; frameAt = 0; postOnAnimation(step); } }
+    private boolean landed;
+    /** For the animation editor, which moves time itself. */
+    boolean frozen;
+    /** Puts one page exactly where the hand-made animation a has it, time seconds after it began. */
+    void pose(boolean control, Anim a, float time) {
+        Panel p = control ? controls : notifs;
+        p.openAnim = a.closing ? null : a; p.closeAnim = a.closing ? a : null;
+        page.snap(control ? 0 : -1);
+        dragging = false;
+        if (a.ease == Anim.SPRING) { // springs can't be jumped to, so they are run from the start
+            closing = false; was = false; closeSeconds = 0; p.flight(0);
+            open.snap(0); open.target = 1; open.tune(260 * speed, 1);
+            for (float t = 0; t < time; t += 1 / 120f) frame(1 / 120f);
+        } else {
+            closing = was = a.closing; closeSeconds = a.closing ? a.total() : 0;
+            open.snap(Panel.clamp(a.closing ? 1 - time / a.total() : time / 0.25f));
+            p.seek(time);
+            for (Spring s : p.lag) s.snap(open.x);
+            p.animate(0);
+        }
+        place();
+    }
+    void kick() { if (frozen) return; if (!running) { running = true; frameAt = 0; postOnAnimation(step); } }
     private final Runnable step = this::tickFrame;
     private void tickFrame() {
         long now = SystemClock.uptimeMillis();
@@ -296,7 +318,10 @@ final class Host extends FrameLayout {
             if (SystemClock.uptimeMillis() - barBack >= REFLOW) veil = Math.max(0, veil - dt / 0.13f);
             more = true;
         }
-        if (closing && open.x <= 0.01f && veil <= 0) {
+        // a hand-made closing is drawn once at the very end of its path before the panel goes
+        boolean timedOut = closing && closeSeconds > 0, arrived = timedOut ? open.x <= 0 && landed : open.x <= 0.01f;
+        landed = timedOut && open.x <= 0;
+        if (closing && arrived && veil <= 0) {
             open.snap(0); closing = false;
             if (onClosed != null) post(onClosed);
             invalidate();
