@@ -179,12 +179,21 @@ final class Anim {
     void pose(float q, float grow, float homeX, float homeY, float midX, float midY, float[] out) {
         along(q, out);
         float x = out[0], y = out[1], away = 1 - q;
-        if (oneSpot) { x += (midX - homeX) * away; y += (midY - homeY) * away; }
+        // a closing that is drawn to an edge or corner of the screen is meant to disappear into it
+        boolean into = closing && atEdge(midX + path[0], midY + path[1]);
+        if (oneSpot || into) { x += (midX - homeX) * away; y += (midY - homeY) * away; }
         float shown = Math.max(0, Math.min(1, q));
         out[0] = x; out[1] = y;
         out[2] = Math.max(0.05f, size + (1 - size) * grow);
         out[3] = turn * away;
         // on the way out it stays visible until it is nearly there, so it is seen to arrive where the path ends
         out[4] = closing ? fade + (1 - fade) * Math.min(1, shown / 0.15f) : (fade + (1 - fade) * shown) * Math.min(1, shown * 8);
+        if (into) { // shrunk and faded away over the last stretch, so nothing is left lying half on screen
+            float left = Math.min(1, shown / 0.4f);
+            out[2] *= 0.1f + 0.9f * left;
+            out[4] = left;
+        }
     }
+    /** In the panel's units, which are 494 across and about 1130 down. */
+    static boolean atEdge(float x, float y) { return x < 60 || x > 434 || y < 60 || y > 1040; }
 }
