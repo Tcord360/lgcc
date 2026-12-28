@@ -464,7 +464,21 @@ final class ControlPanel extends Panel {
     // ---- drawing ----
 
     /** Steps from the corner the controls come out of: 0 is nearest, about 9 is furthest. */
-    private float far(Tile t) { return t.row * 0.8f + (host.cornerRight() ? 4 - t.col - t.cw : t.col) * 0.9f; }
+    private float far(Tile t) { return far(t, host.cornerRight()); }
+    private static float far(Tile t, boolean right) { return t.row * 0.8f + (right ? 4 - t.col - t.cw : t.col) * 0.9f; }
+    /**
+     * The controls of the first page for the animation editor, as they are laid out now. Each is its left, top, width
+     * and height in the panel's units, then how late it starts, then its row, column, and cells across and down.
+     */
+    static List<float[]> shapes(Context c) {
+        Sys sys = new Sys(c.getApplicationContext());
+        ControlPanel p = new ControlPanel(c, sys, true);
+        sys.release();
+        List<float[]> out = new ArrayList<>();
+        for (Tile t : p.grid) if (t.page == 0)
+            out.add(new float[]{t.x.x, t.y.x, t.w.x, t.h.x, far(t, !Prefs.swap(c)), t.row, t.col, t.cw, t.ch});
+        return out;
+    }
     /** Puts every button at the same point of its arrival, without motion. */
     /** The point hand-made paths are measured from (the middle of the grid), and the pixels in one of their units. */
     static void reference(Context c, int w, int h, int top, float[] out) {
