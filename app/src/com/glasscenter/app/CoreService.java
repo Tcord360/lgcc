@@ -199,53 +199,6 @@ public class CoreService extends AccessibilityService {
     /** Runs something once the panel is completely gone, so nothing of it can get in the way. */
     void after(Runnable r) { if (panel == null) r.run(); else { afterClose = r; hideForPopup(); } }
 
-    /**
-     * The stand-in for the helper: opens Samsung's quick panel, presses the button with one of these names on whichever
-     * page it is, and closes the panel again. It needs nothing but this accessibility service.
-     */
-    void press(java.util.List<String> labels, String name) {
-        if (!performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)) { toast(name + " didn't switch"); return; }
-        main.postDelayed(() -> look(labels, name, 0), 600);
-    }
-    private void look(java.util.List<String> labels, String name, int turn) {
-        if (self != this || locked()) return;
-        java.util.List<android.view.accessibility.AccessibilityNodeInfo> pages = new java.util.ArrayList<>();
-        try {
-            for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
-                if (!owner(w).equals("com.android.systemui")) continue;
-                android.view.accessibility.AccessibilityNodeInfo hit = find(w.getRoot(), labels, pages, 0);
-                if (hit != null && hit.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) {
-                    main.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE), 500);
-                    return;
-                }
-            }
-        } catch (Exception ignored) { }
-        if (turn >= 11) {
-            performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
-            toast("Add " + name + " to Samsung's quick panel once, then this works");
-            return;
-        }
-        // the panel opens on the page that was used last, so look to the right first and then all the way back
-        int way = turn < 4 ? android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
-        for (android.view.accessibility.AccessibilityNodeInfo p : pages) p.performAction(way);
-        main.postDelayed(() -> look(labels, name, turn + 1), 350);
-    }
-    /** The button, or what can be tapped around its name. Everything that can scroll is noted on the way. */
-    private static android.view.accessibility.AccessibilityNodeInfo find(android.view.accessibility.AccessibilityNodeInfo n,
-            java.util.List<String> labels, java.util.List<android.view.accessibility.AccessibilityNodeInfo> pages, int depth) {
-        if (n == null || depth > 40) return null;
-        if (n.isScrollable()) pages.add(n);
-        if (n.isVisibleToUser() && (Tiles.matches(Tiles.clean(n.getContentDescription()), labels) || Tiles.matches(Tiles.clean(n.getText()), labels))) {
-            android.view.accessibility.AccessibilityNodeInfo t = n;
-            for (int up = 0; t != null && up < 4; up++, t = t.getParent()) if (t.isClickable()) return t;
-        }
-        for (int i = 0; i < n.getChildCount(); i++) {
-            android.view.accessibility.AccessibilityNodeInfo hit = find(n.getChild(i), labels, pages, depth + 1);
-            if (hit != null) return hit;
-        }
-        return null;
-    }
-
     /** Turns the panels on or off without touching the Accessibility setting. */
     static void turn(Context c, boolean on) {
         Prefs.of(c).edit().putInt("enabled", on ? 1 : 0).apply();

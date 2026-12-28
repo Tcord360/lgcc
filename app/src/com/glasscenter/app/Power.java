@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Power {
     /** Raise this whenever this class changes, so a helper left over from an older version replaces itself. */
-    static final int VERSION = 5;
+    static final int VERSION = 6;
     static final int SET = IBinder.FIRST_CALL_TRANSACTION, QUIT = SET + 1;
     static final int OK = 0, FAILED = 1, NOT_ADDED = 2;
     static final String PKG = "com.glasscenter.app", NAME = "glass_power";
@@ -244,7 +244,9 @@ public final class Power {
                 String now = r == null ? null : r.getString("apk");
                 if (now != null && moved(System.getenv("CLASSPATH"), now, System.getenv("KEPT"))) System.exit(2);
                 IBinder them = r == null ? null : r.getBinder("app");
-                if (them != null) { them.linkToDeath(() -> new Thread(() -> connect()).start(), 0); return; }
+                // Asked every few seconds, not left to a death notice: that notice is lost once Java has cleaned up the
+                // object it was set on, and then a restarted app would never hear from this helper again.
+                if (them != null) while (them.pingBinder()) Thread.sleep(3000);
             }
         } catch (Throwable ignored) { }
         try { Thread.sleep(5000); } catch (InterruptedException ignored) { }
