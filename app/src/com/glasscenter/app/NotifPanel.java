@@ -50,7 +50,7 @@ final class NotifPanel extends Panel {
     private float since, ripple = 1;
     static int drawn;
     /** Puts everything at the same point of its arrival, without motion. */
-    void flight(float at) { for (Card c : cards) c.in.snap(at); clockIn.snap(at); clearIn.snap(at); since = at < 1 ? 0 : 1; ran(at); }
+    @Override void flight(float at) { for (Card c : cards) c.in.snap(at); clockIn.snap(at); clearIn.snap(at); since = at < 1 ? 0 : 1; ran(at); }
     private boolean arrive(Arrival a, float place, float dt) {
         Anim anim = moving();
         float d = anim != null ? anim.delay(place, (int) place, 0, 4, 1) : place * ripple, o = host.open.x, at = timed(d);

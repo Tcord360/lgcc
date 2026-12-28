@@ -466,7 +466,9 @@ final class ControlPanel extends Panel {
     /** Steps from the corner the controls come out of: 0 is nearest, about 9 is furthest. */
     private float far(Tile t) { return t.row * 0.8f + (host.cornerRight() ? 4 - t.col - t.cw : t.col) * 0.9f; }
     /** Puts every button at the same point of its arrival, without motion. */
-    void flight(float at) { for (Tile t : all) { t.go.snap(at); t.size.snap(at); t.held = at; } since = at < 1 ? 0 : 1; ran(at); }
+    /** The point hand-made paths are measured from (the middle of the grid), and the pixels in one of their units. */
+    void reference(float[] out) { out[0] = x0 + 242 * u; out[1] = y0 + (TOP + 3 * PITCH) * u; out[2] = u; }
+    @Override void flight(float at) { for (Tile t : all) { t.go.snap(at); t.size.snap(at); t.held = at; } since = at < 1 ? 0 : 1; ran(at); }
     private float since; private int budget;
     private boolean arrive(float dt) {
         boolean more = false;

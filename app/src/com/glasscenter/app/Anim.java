@@ -16,8 +16,8 @@ final class Anim {
     /** Where a chosen animation is kept: controls opening and closing, then notifications. */
     static final String[] SLOTS = {"anim", "animclose", "nanim", "nanimclose"};
     static final String[] SLOT_NAMES = {"Controls opening", "Controls closing", "Notifications opening", "Notifications closing"};
-    static final String[] EASES = {"Spring", "Linear", "Ease in", "Ease out", "Ease in and out", "Overshoot", "Wind-up", "Custom curve"};
-    static final int SPRING = 0, CUSTOM = 7;
+    static final String[] EASES = {"Spring", "Linear", "Ease in", "Ease out", "Ease in and out", "Overshoot", "Wind-up", "Custom curve", "Keyframes"};
+    static final int SPRING = 0, CUSTOM = 7, KEYS = 8;
     private static final float[][] CURVES = {null, {0.33f, 0.33f, 0.67f, 0.67f}, {0.42f, 0, 1, 1}, {0, 0, 0.58f, 1}, {0.42f, 0, 0.58f, 1},
         {0.34f, 1.56f, 0.64f, 1}, {0.36f, -0.5f, 0.7f, 1}};
 
@@ -27,6 +27,10 @@ final class Anim {
     /** Spring uses the app's bounce and speed, and only works for opening. The others take ms milliseconds. */
     int ease, ms = 420;
     float[] curve = {0.25f, 0.1f, 0.25f, 1};
+    /** Keyframes easing: pairs of (share of the time, share of the way), in time order, between the fixed 0,0 and 1,1. */
+    float[] keys = {0.5f, 0.5f};
+    /** Glide through the keyframes, or go straight from one to the next. */
+    boolean smooth = true;
     /** x, y pairs from the start to the end, measured from the end; the last pair is 0, 0. */
     float[] path = {0, 160, 0, 0};
     float size = 0.6f, turn = 0, fade = 0, stagger = 1;
@@ -50,10 +54,16 @@ final class Anim {
                 }
                 n.size = (float) o.optDouble("size", 0.6); n.turn = (float) o.optDouble("turn", 0); n.fade = (float) o.optDouble("fade", 0);
                 n.stagger = (float) o.optDouble("stagger", 1); n.order = o.optInt("order", 0); n.oneSpot = o.optBoolean("spot", false);
-                n.closing = o.optBoolean("closing", false); n.ms = Math.max(100, Math.min(1200, o.optInt("ms", 420)));
-                n.ease = Math.max(n.closing ? 1 : 0, Math.min(CUSTOM, o.optInt("ease", n.closing ? 2 : 0)));
+                n.closing = o.optBoolean("closing", false); n.ms = Math.max(100, Math.min(2000, o.optInt("ms", 420)));
+                n.ease = Math.max(n.closing ? 1 : 0, Math.min(KEYS, o.optInt("ease", n.closing ? 2 : 0)));
                 JSONArray q = o.optJSONArray("curve");
                 if (q != null && q.length() == 4) for (int j = 0; j < 4; j++) n.curve[j] = (float) q.getDouble(j);
+                JSONArray k = o.optJSONArray("keys");
+                if (k != null && k.length() % 2 == 0) {
+                    n.keys = new float[k.length()];
+                    for (int j = 0; j < n.keys.length; j++) n.keys[j] = (float) k.getDouble(j);
+                }
+                n.smooth = o.optBoolean("smooth", true);
                 out.add(n);
             }
         } catch (Exception ignored) { } // a damaged list counts as empty; the built-in one still works
@@ -66,9 +76,11 @@ final class Anim {
                 JSONArray p = new JSONArray(), q = new JSONArray();
                 for (float f : n.path) p.put((double) f);
                 for (float f : n.curve) q.put((double) f);
+                JSONArray k = new JSONArray();
+                for (float f : n.keys) k.put((double) f);
                 a.put(new JSONObject().put("name", n.name).put("path", p).put("size", n.size).put("turn", n.turn)
                     .put("fade", n.fade).put("stagger", n.stagger).put("order", n.order).put("spot", n.oneSpot)
-                    .put("closing", n.closing).put("ease", n.ease).put("ms", n.ms).put("curve", q));
+                    .put("closing", n.closing).put("ease", n.ease).put("ms", n.ms).put("curve", q).put("keys", k).put("smooth", n.smooth));
             }
         } catch (Exception e) { return; }
         Prefs.of(c).edit().putString("anims", a.toString()).apply();
@@ -95,6 +107,7 @@ final class Anim {
     float ease(float t) {
         if (t <= 0) return 0;
         if (t >= 1) return 1;
+        if (ease == KEYS) return keyed(t);
         float[] k = ease == CUSTOM || ease <= SPRING ? curve : CURVES[ease];
         float lo = 0, hi = 1, s = t;
         for (int i = 0; i < 24; i++) { // find the point on the curve that lies at time t
@@ -103,8 +116,23 @@ final class Anim {
         }
         return bezier(s, k[1], k[3]);
     }
+    /** Straight or gliding (Catmull-Rom) from one keyframe to the next. */
+    private float keyed(float t) {
+        int n = keys.length / 2 + 2, i = 1;
+        while (i < n - 1 && keyT(i) < t) i++;
+        float t0 = keyT(i - 1), t1 = keyT(i), p0 = keyP(i - 1), p1 = keyP(i), span = Math.max(0.001f, t1 - t0), s = (t - t0) / span;
+        if (!smooth) return p0 + (p1 - p0) * s;
+        float m0 = slope(i - 1) * span, m1 = slope(i) * span, s2 = s * s, s3 = s2 * s;
+        return (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * p1 + (s3 - s2) * m1;
+    }
+    private float keyT(int i) { return i == 0 ? 0 : i > keys.length / 2 ? 1 : keys[2 * i - 2]; }
+    private float keyP(int i) { return i == 0 ? 0 : i > keys.length / 2 ? 1 : keys[2 * i - 1]; }
+    private float slope(int i) {
+        int a = Math.max(0, i - 1), b = Math.min(keys.length / 2 + 1, i + 1);
+        return (keyP(b) - keyP(a)) / Math.max(0.001f, keyT(b) - keyT(a));
+    }
     private static float bezier(float s, float a, float b) { float r = 1 - s; return 3 * r * r * s * a + 3 * r * s * s * b + s * s * s; }
-    float[] shape() { return ease == CUSTOM || ease <= SPRING ? curve : CURVES[ease]; }
+    float[] shape() { return ease >= CUSTOM || ease <= SPRING ? curve : CURVES[ease]; }
     /** Seconds one thing takes, and everything together with the ones that start late. */
     float seconds() { return ms / 1000f; }
     float total() { return seconds() + 0.135f * stagger; }
@@ -156,6 +184,7 @@ final class Anim {
         out[0] = x; out[1] = y;
         out[2] = Math.max(0.05f, size + (1 - size) * grow);
         out[3] = turn * away;
-        out[4] = (fade + (1 - fade) * shown) * Math.min(1, shown * 8);
+        // on the way out it stays visible until it is nearly there, so it is seen to arrive where the path ends
+        out[4] = closing ? fade + (1 - fade) * Math.min(1, shown / 0.15f) : (fade + (1 - fade) * shown) * Math.min(1, shown * 8);
     }
 }
