@@ -45,6 +45,35 @@ abstract class Panel extends View {
     float u = 1, shift, bounce, speed;
     boolean haptic;
 
+    /** Hand-made animations for this page, null for the built-in ones. */
+    Anim openAnim, closeAnim;
+    /** How far along the opening is, in seconds, for timed easing. */
+    private float run;
+    void loadAnims(int slot) { openAnim = Anim.current(getContext(), slot); closeAnim = Anim.current(getContext(), slot + 1); }
+    /** The hand-made animation that is moving things right now, or null. */
+    Anim moving() { return host.leaving() ? closeAnim : openAnim; }
+    /** Seconds the hand-made closing takes, 0 for the built-in one. */
+    float closeSeconds() { return closeAnim == null ? 0 : closeAnim.total(); }
+    void ran(float at) { run = at < 1 ? 0 : 99; }
+    /** Moves the opening on; returns true while a timed one is still going. */
+    boolean runClock(float dt) {
+        if (openAnim == null || openAnim.ease == Anim.SPRING) return false;
+        if (host.leaving()) return false; // the closing has its own progress
+        float total = openAnim.total();
+        if (host.dragging || host.closing) { run = clamp(host.open.x) * total; return false; }
+        if (run >= total) return false;
+        run += Math.min(dt, 0.05f);
+        return true;
+    }
+    /** Where something that starts d late is on a timed animation, or NaN when the springs are in charge. */
+    float timed(float d) {
+        Anim a = moving();
+        if (a == null || a.ease == Anim.SPRING || host.dragging && host.open.x > 1) return Float.NaN;
+        return a.at(host.leaving() ? clamp(1 - host.open.x) * a.total() : run, d);
+    }
+    /** The extra fade on the way out. A hand-made closing does its own. */
+    float leaveFade(float a) { return host.closing && !(host.leaving() && closeAnim != null) ? a : 1; }
+
     Panel(Context c) {
         super(c);
         slop = ViewConfiguration.get(c).getScaledTouchSlop();

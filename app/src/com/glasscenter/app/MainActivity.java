@@ -120,8 +120,7 @@ public class MainActivity extends Activity {
         startGroup(null); open("Try it", true); reset("cscale", "round", "icons", "iconstyle", "status", "pill");
     }
     private void animations() {
-        Anim a = Anim.current(this);
-        line("Appearance animation", "How the controls come in. Make your own by hand", a == null ? "Default" : a.name)
+        line("Animations", "Opening and closing, for controls and notifications. Make your own by hand", null)
             .setOnClickListener(v -> startActivity(new Intent(this, AnimActivity.class)));
     }
     private void alerts() {
@@ -130,6 +129,8 @@ public class MainActivity extends Activity {
         choice("Position", "clockalign", "Left", "Center", "Right"); choice("Layout", "clockstack", "One line", "Stacked");
         choice("Hours", "clockhours", "Phone setting", "12 hour", "24 hour");
         slider("Size", "clocksize", 0, 160); slider("Opacity", "clockalpha", 0, 100); toggle("Date", null, "clockdate");
+        startGroup(null);
+        animations();
         startGroup("Swiping");
         choice("Left to right", "swiperight", NotifPanel.SWIPES); choice("Right to left", "swipeleft", NotifPanel.SWIPES);
         startGroup("Cards");
@@ -239,7 +240,7 @@ public class MainActivity extends Activity {
 
         startGroup("Blur");
         slider("Background", "bgblur", 0, 100); slider("Glass", "glblur", 0, 100); slider("Dimming", "dim", 0, 100);
-        if (Build.VERSION.SDK_INT >= 34) toggle("Live background", "Slow color changes, about three a second. Only with button navigation", "live");
+        if (Build.VERSION.SDK_INT >= 34) toggle("Live background", "Slow color changes, about three a second", "live");
         if (Build.VERSION.SDK_INT >= 34) {
             boolean ok = Helper.allowed(this), on = Helper.wanted(this);
             LinearLayout r2 = line("Real-time background", "Follows a video behind the panel, about 20 times a second. Uses more battery.", ok ? null : "Needs ADB");

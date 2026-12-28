@@ -22,6 +22,11 @@ final class Host extends FrameLayout {
     }
     void unspread(float push) { spread.tune(230 * speed, Math.max(0.34f, bounce * 0.75f)); spread.target = 0; if (u > 0) spread.v += push / u * give; kick(); }
     boolean dragging, closing;
+    /** The panel has been fully open, so from here a way down is a closing and not an opening taken back. */
+    private boolean was;
+    /** Seconds a hand-made closing takes; 0 while the spring is in charge. */
+    private float closeSeconds;
+    boolean leaving() { return was && (closing || open.x < 0.97f); }
     Runnable onClosed, onClosing, onTopPull;
     private final Glass glass = new Glass();
     private final Paint flat = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -227,6 +232,7 @@ final class Host extends FrameLayout {
         if (!go && !closing && onClosing != null) onClosing.run();
         if (go) veil = 0;
         else if (!closing) { showBar(); if (SystemClock.uptimeMillis() - barBack < REFLOW) veil = cover(); }
+        closeSeconds = go || !was ? 0 : current().closeSeconds();
         if (spread.x != 0) unspread(0);
         dragging = false; closing = !go; open.target = go ? 1 : 0;
         open.tune((go ? 260 : 560) * speed, 1); // the background never wobbles; each button brings its own bounce
@@ -278,7 +284,12 @@ final class Host extends FrameLayout {
     }
     /** Advances everything by dt seconds. */
     boolean frame(float dt) {
-        boolean more = !dragging && open.step(dt);
+        boolean more;
+        if (closing && !dragging && closeSeconds > 0) { // a hand-made closing runs on the clock
+            open.x = Math.max(0, open.x - Math.min(dt, 0.05f) / closeSeconds); open.v = 0;
+            more = true;
+        } else more = !dragging && open.step(dt);
+        if (!dragging && !closing && open.target == 1 && open.x >= 0.97f) was = true;
         // only once the picture covers everything
         if (!closing && open.target == 1 && open.x >= 0.9f) hideBar();
         if (closing && veil > 0) { // the buttons are leaving already; the blur waits until the app underneath is back in place

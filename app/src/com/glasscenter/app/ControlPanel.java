@@ -82,8 +82,6 @@ final class ControlPanel extends Panel {
     private float ripple = 1;
     private float round, icons; private int style; private boolean status;
     private final RectF t = new RectF(), done = new RectF(), reset = new RectF(), app = new RectF();
-    /** The appearance made by hand that is in use, or null for the built-in one. */
-    private Anim anim;
     private final float[] pose = new float[5];
 
     ControlPanel(Context c, Sys sys) { this(c, sys, false); }
@@ -314,7 +312,7 @@ final class ControlPanel extends Panel {
         Context q = getContext();
         round = Prefs.get(q, "round"); ripple = Prefs.get(q, "ripple") * 2; icons = Prefs.get(q, "icons"); style = Prefs.raw(q, "iconstyle"); status = Prefs.raw(q, "status") == 1; give = Prefs.give(q);
         version++;
-        anim = Anim.current(q);
+        loadAnims(0);
         x0 = (w - 484 * u) / 2; // the grid itself is 13..471
         y0 = Math.max(0, Math.min(h - 1130 * u, top - 58 * u));
     }
@@ -467,15 +465,23 @@ final class ControlPanel extends Panel {
     /** Steps from the corner the controls come out of: 0 is nearest, about 9 is furthest. */
     private float far(Tile t) { return t.row * 0.8f + (host.cornerRight() ? 4 - t.col - t.cw : t.col) * 0.9f; }
     /** Puts every button at the same point of its arrival, without motion. */
-    void flight(float at) { for (Tile t : all) { t.go.snap(at); t.size.snap(at); t.held = at; } since = at < 1 ? 0 : 1; }
+    void flight(float at) { for (Tile t : all) { t.go.snap(at); t.size.snap(at); t.held = at; } since = at < 1 ? 0 : 1; ran(at); }
     private float since; private int budget;
     private boolean arrive(float dt) {
         boolean more = false;
         since = host.dragging || host.closing ? 9 : since > 8 ? 0 : since + dt;
         if (!host.dragging && !host.closing && since < 0.9f) more = true;
         float o = host.open.x;
+        more |= runClock(dt);
+        Anim anim = moving();
         for (Tile t : grid) {
-            float d = anim != null ? anim.delay(far(t), t.row, t.col, t.cw, t.ch) : far(t) * ripple, late = Math.min(0.35f, 0.028f * d);
+            float d = anim != null ? anim.delay(far(t), t.row, t.col, t.cw, t.ch) : far(t) * ripple, at = timed(d);
+            if (!Float.isNaN(at)) { // timed easing decides, the springs just hold the value
+                t.go.snap(at); t.size.snap(at); t.held = at;
+                more |= t.nx.step(dt) | t.ny.step(dt) | t.jx.step(dt) | t.jy.step(dt);
+                continue;
+            }
+            float late = Math.min(0.35f, 0.028f * d);
             // under the finger every button follows it, the far ones a little behind; pulled too far, the rows spread
             float to = host.closing ? o : !host.dragging ? 1 : o < 1 ? Math.max(0, (o - late) / (1 - late)) : 1 + (o - 1) * (0.6f + 0.12f * t.row);
             if (since < 0.015f * d / speed) to = Math.min(to, t.held); else t.held = to;
@@ -567,15 +573,16 @@ final class ControlPanel extends Panel {
         float px = mx + (kx - mx) * 0.13f * away + (t == drag ? 0 : host.offset(t.page) * (1 + 0.02f * t.row)) + t.nx.x * u;
         float py = my - (my * 0.09f + 34 * u) * away + t.ny.x * u + (t == anchor ? 0 : apart(my));
         float g = (t.press.x - 1) * Math.min(w, h) / Math.max(w, h);
-        float z = (t.size.x < 1 ? 0.76f + 0.24f * Math.max(0, t.size.x) : 1 + (t.size.x - 1) * 0.5f) * (1 + g), show = clamp(q * 1.7f - 0.12f) * (host.closing ? a : 1);
+        float z = (t.size.x < 1 ? 0.76f + 0.24f * Math.max(0, t.size.x) : 1 + (t.size.x - 1) * 0.5f) * (1 + g), show = clamp(q * 1.7f - 0.12f) * leaveFade(a);
         float spin = 0;
+        Anim anim = moving();
         if (anim != null) {
             // a hand-made appearance takes over the way in and out; everything else stays
             anim.pose(q, t.size.x, t.x.x + t.w.x / 2, t.y.x + t.h.x / 2, 242, TOP + 3 * PITCH, pose);
             px = mx + pose[0] * u * s + (t == drag ? 0 : host.offset(t.page) * (1 + 0.02f * t.row)) + t.nx.x * u;
             py = my + pose[1] * u * s + t.ny.x * u + (t == anchor ? 0 : apart(my));
             z = pose[2] * (1 + g); spin = pose[3];
-            show = pose[4] * (host.closing ? a : 1);
+            show = pose[4] * leaveFade(a);
         }
         px += host.leanX(); py += host.leanY();
         float st = t.stretch.x * 34 * u * z;

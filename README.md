@@ -18,6 +18,6 @@ No control opens the phone's own quick panel. `stop.sh` undoes the command.
 The app reads `release/update.json` from this repo's main branch (`Updater.java`). To publish a version, raise `versionCode` and
 `versionName` in `app/AndroidManifest.xml`, run `./publish.sh`, then commit and push `release/`.
 
-## Customising (2.11)
-`Anim.java` holds the hand-made appearance animations, `AnimActivity.java` makes them. The clock can be a control (Edit layout), and the
+## Customising (2.11, 2.12)
+`Anim.java` holds the hand-made opening and closing animations and their easing, `AnimActivity.java` makes them. The clock can be a control (Edit layout), and the
 notification screen's clock is moved or removed by holding an empty spot there.

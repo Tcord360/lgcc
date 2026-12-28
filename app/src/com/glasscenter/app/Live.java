@@ -98,7 +98,18 @@ final class Live {
 
     private void finish(int my, Bitmap[] got, Rect[] at, Rect keys) {
         if (stopped) return;
-        boolean any = compose(base, scale, got, at, keys);
+        // With gesture navigation the app lays itself out again once the bar is hidden (see Host): what sits at its
+        // bottom edge moves down. That strip keeps the first picture, so nothing jumps; everything above stays live.
+        if (Host.gestures(s)) {
+            Canvas c = new Canvas(base); int floor = Math.round(base.getHeight() * KEEP);
+            Bitmap strip = Bitmap.createBitmap(base, 0, floor, base.getWidth(), base.getHeight() - floor);
+            boolean any = compose(base, scale, got, at, keys);
+            c.drawBitmap(strip, 0, floor, null); strip.recycle();
+            publish(my, any);
+        } else publish(my, compose(base, scale, got, at, keys));
+    }
+    private static final float KEEP = 0.86f;
+    private void publish(int my, boolean any) {
         int[] now = any ? sign(base) : null;
         boolean moved = any && differs(seen, now);
         Glass.Shot shot = moved ? Glass.shot(s, base) : null;
