@@ -1,5 +1,6 @@
 package com.glasscenter.app;
 
+import android.os.SystemClock;
 import android.app.Notification;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -36,6 +37,8 @@ final class NotifPanel extends Panel {
     static final int RUN = 3;
     /** The notifications of the groups that were tapped open. */
     private final Set<String> opened = new HashSet<>();
+    /** While a group folds up, the cards below travel far; on the app's own bounce they would overshoot by as much. */
+    private long calmUntil;
     /** Cleared or snoozed with their group. The system takes them one at a time, so they are kept from showing again meanwhile. */
     private final Set<String> cleared = new HashSet<>();
     private static String mark(StatusBarNotification s) { return s.getKey() + "@" + s.getPostTime(); }
@@ -352,13 +355,14 @@ final class NotifPanel extends Panel {
             more = true;
         }
         float y = 0; int after = 0; boolean seen = false, reload = false; // cards below a leaving one close the gap one after another
+        float springy = SystemClock.uptimeMillis() < calmUntil ? Math.max(0.9f, bounce) : bounce;
         for (Iterator<Card> i = cards.iterator(); i.hasNext(); ) {
             Card c = i.next();
             float h = measure(c);
             if (c.y.x == -9999) { c.y.snap(y); c.h.snap(h); }
             c.y.target = y; c.h.target = h;
-            if (c.gone) { c.out = Math.min(1, c.out + dt / 0.30f); more = true; }
-            else { after = seen ? after + 1 : 0; c.y.tune(Math.max(130, 260 - 16 * after) * Prefs.speed(getContext()), bounce); }
+            if (c.gone) { c.out = Math.min(1, c.out + dt / 0.30f); more = true; if (springy > bounce) c.y.tune(260, springy); }
+            else { after = seen ? after + 1 : 0; c.y.tune(Math.max(130, 260 - 16 * after) * Prefs.speed(getContext()), springy); }
             seen |= c.gone;
             more |= c.y.step(dt) | c.h.step(dt) | c.act.step(dt);
             if (hit != c || mode != 2) more |= c.x.step(dt);
@@ -606,6 +610,7 @@ final class NotifPanel extends Panel {
         return true;
     }
     private void toggle(Card g) {
+        calmUntil = g.open ? SystemClock.uptimeMillis() + 1200 : 0;
         for (StatusBarNotification s : g.group) if (g.open) opened.remove(s.getKey()); else opened.add(s.getKey());
         if (!host.demo) load(NotifService.list());
         kick();
