@@ -1,5 +1,6 @@
+1a665d6afbff243e45c3449f74389e28ef7e90f28ca0edcda2e2b48e7b180bf9  ./CHANGELOG.md
 8155e7362a431101402118f1e629022f896ed98e7f98dd25b3187de55b1841f4  ./Glass-Center-source-without-key.zip
-e7f944e1efe37140fa459670092c50ed189c3cb0b12d710e50edd1779385cd3c  ./README.md
+5d8ebddab295bb35576c6c36f82f8cdc8865fc19e6b17e32bf94ad2d97cfdb41  ./README.md
 1131867b5584ebf995c4dfb093a9cc1da26fa5ed1688e9a894639a8106510456  ./apk/Glass-Center-2.10.apk
 079831bec10f3af642b0def5fda31064e1e7316a21a5af5d2eb4e5091b65c6fc  ./apk/Glass-Center-2.11.apk
 689966ce90dc05020e6f00263be439a658fb60c786cd97a9ee88f48695a129ac  ./apk/Glass-Center-2.12.apk
@@ -24,4 +25,7 @@ ec3470080de6bea383092c99b2e1388a3800c66bd47aa9a5f159897b5d0b7002  ./apk/Glass-Ce
 a69ffbae2c9d607561d9234ee09b381186fe8e15d01c1d476fb6d93f699a36e9  ./apk/Glass-Center-2.8.apk
 b07712a75e43fb282cc501b191d0b161dcc5d9d61120efe5aec37cc9e4c87bbe  ./apk/Glass-Center-2.9.apk
 1412be0f5adb9731484c35d4772627be425980cc6287578a528ea839d4249e3a  ./apk/Glass-Center-first-chat-2.7.apk
+235c45ec579f4d6c03e651b800ee96ef5b6240e43cb6dedd8b70f1bbe034c18b  ./images/app-info-screen.jpg
+d703d55692f0291b6510cbb9bf4007a9f049b39dc9379fa4cb745ea46a62c459  ./images/panel-switcher.jpg
+419bcd6198cbbe8e85fe5ecd589738a2847944ce3f39d17da914061dfce5dcaa  ./images/simulated-opening-preview.png
 78c5b10d7d26bfd20dc9cae50c15699d2d258847cc3fcb535adde9c0abf0314e  ./lgcc-original-2.8.bundle
